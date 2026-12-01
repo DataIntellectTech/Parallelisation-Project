@@ -15,6 +15,8 @@ source config/default.env
 if [[ -n "${EXTRA_ENV:-}" ]]; then source "$EXTRA_ENV"; fi
 set +a
 
+export TABLE_DIR=
+export PURGE_INTERVAL_SECS=
 export QHOME="$KDBX_HOME"
 export QPATH="$ROOT/tests:/opt/kdbx/mod:/home/jrutledge/x/kdbx-modules-main"
 

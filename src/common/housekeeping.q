@@ -31,10 +31,11 @@
 // deletes jobs when table greater than .primary.jobsmaxrows
 .primary.purge:{
   fin:`finishedtime xasc select jobid, finishedtime from jobs where state in `done`failed;
-  oldjobs:exec jobid from fin where finishedtime < .z.p-.primary.jobsmaxage;
+  oldjobs:exec jobid from fin where finishedtime < .z.p - .primary.jobsmaxage;
   fin:delete from fin where jobid in oldjobs;
   rowjobs:exec jobid from fin where i < count[fin] - .primary.jobsmaxrows;
   jids: oldjobs,rowjobs;
+  if[not count jids; :0];
   tids:exec taskid from tasks where jobid in jids;
   // delete the old results on disk
   paths:exec resultpath from tasks where taskid in tids, not null resultpath;
