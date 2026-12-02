@@ -494,7 +494,6 @@ system"l src/common/housekeeping.q";
 // start sequence
 .primary.start:{
   .primary.starttime:: .z.p;
-  // if[not .os.isdir .primary.logdir;  if no log dir exit the proc
   if[not count .primary.resultsroot; '"RESULTS_DIR is not set"];
   if[not .primary.minheadroom within 0 0.99; '"MIN_HEADROOM must be from 0 to 0.99"];
   if[not .primary.estimatemargin>0; '"ESTIMATE_MARGIN must be above 0"];
