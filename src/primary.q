@@ -20,6 +20,7 @@ system"l src/common/housekeeping.q";
 .primary.stale:00:00:00.001*"J"$getenv`STALE_MS;
 .primary.heartbeat:00:00:00.001*"J"$getenv`HEARTBEAT_MS;
 .primary.logdir:getenv`LOG_DIR;
+.primary.logagedays:"J"$getenv`LOG_AGE_DAYS;
 .primary.spawnsecondaries:"B"$getenv`SPAWN_SECONDARY;
 .primary.numsecondaries:"J"$getenv`NUM_SECONDARYS;
 .primary.stopgraceperiod:"J"$getenv`STOP_GRACE_PERIOD_SECS;
@@ -493,6 +494,7 @@ system"l src/common/housekeeping.q";
 // start sequence
 .primary.start:{
   .primary.starttime:: .z.p;
+  // if[not .os.isdir .primary.logdir;  if no log dir exit the proc
   if[not count .primary.resultsroot; '"RESULTS_DIR is not set"];
   if[not .primary.minheadroom within 0 0.99; '"MIN_HEADROOM must be from 0 to 0.99"];
   if[not .primary.estimatemargin>0; '"ESTIMATE_MARGIN must be above 0"];
@@ -504,14 +506,15 @@ system"l src/common/housekeeping.q";
   .primary.cgroupdir:: .cgroup.dir[];
   .primary.oomkills:: .cgroup.oomkills .primary.cgroupdir;
   if[count .primary.tabledir; .os.mkdir .primary.tabledir; .primary.loadtable each .primary.savedtables];  // load in the jobs and tasks tables
-  .primary.purge[];                                                                                        // delete any expired jobs/tasks
+  .primary.purgeresults[];                                                                                 // delete any expired jobs/tasks
   .primary.lastjobid::max .primary.lastjobid, 0,"J"$string key hsym `$.primary.resultsroot;
   if[.primary.spawnsecondaries; .primary.spawn each 1+til .primary.numsecondaries];
+  .primary.purgelogs[];
   .timer.addjob.custom[`stalecheck; {.primary.check[]}; (); 1; 2; ()!()];
   .timer.addjob.custom[`dispatch; {.primary.dispatch[]}; (); 1; 2; ()!()];
   .timer.addjob.custom[`mempoll; {.primary.pollmem[]}; (); 1; 2; ()!()];
   .timer.addjob.custom[`timeoutcheck; {.primary.checktimeouts[]}; (); 1; 2; ()!()];
-  if[not null .primary.purgeinterval; .timer.addjob.custom[`purge; {.primary.purge[]}; (); .primary.purgeinterval; 2; ()!()]];
+  if[not null .primary.purgeinterval; .timer.addjob.custom[`purge; {.primary.purgeresults[]; .primary.purgelogs[]}; (); .primary.purgeinterval; 2; ()!()]];
   .log.info "primary started, listening on ",string system "p";
  };
 

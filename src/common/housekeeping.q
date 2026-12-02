@@ -29,7 +29,7 @@
 // deletes old results from disk
 // deletes any jobs what have been finished longer than .z.P - .primary.jobsmaxage
 // deletes jobs when table greater than .primary.jobsmaxrows
-.primary.purge:{
+.primary.purgeresults:{
   fin:`finishedtime xasc select jobid, finishedtime from jobs where state in `done`failed;
   oldjobs:exec jobid from fin where finishedtime < .z.p - .primary.jobsmaxage;
   fin:delete from fin where jobid in oldjobs;
@@ -40,7 +40,7 @@
   // delete the old results on disk
   paths:exec resultpath from tasks where taskid in tids, not null resultpath;
   dirs:distinct {first ` vs x} each paths;
-  {system "rm -rf ",1_string x} each dirs;
+  {.os.deldir 1_string x} each dirs;
   // delete old tasks and jobs
   delete from `tasks where taskid in tids;
   .log.info "purge: deleted ",string[count tids]," tasks";
@@ -48,4 +48,18 @@
   if[count jids; .log.info "purge: deleted ",string[count jids]," jobs: ",", " sv string jids];
   .primary.save[];
   count jids
+ };
+
+
+// delete old log files for primary and secondaries
+.primary.purgelogs:{
+  if[null .primary.logagedays; :0];
+  if[not .os.isdir .primary.logdir; :0];
+  oldlogs:system "find ",.os.realpath[.primary.logdir]," -maxdepth 1 -type f -name '*.log' -mtime +",string .primary.logagedays;
+  currentlogs:{@[{.os.realpath "/proc/",string[x],"/fd/1"}; x; ""]} each .z.i, exec pid from secondaries where status<>`closed;
+  oldlogs:oldlogs except currentlogs;
+  if[not count oldlogs; :0];
+  .log.info "deleting log files older than ",string[.primary.logagedays]," days: ",", " sv oldlogs;
+  {@[.os.del; x; ::]} each oldlogs;
+  count oldlogs
  };
