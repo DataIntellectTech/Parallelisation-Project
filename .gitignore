@@ -1,4 +1,5 @@
 *.lic
 results/
 logs/
+state/
 .idea/workspace.xml

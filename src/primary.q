@@ -13,6 +13,7 @@ system"l src/common/timer.q";
 system"l src/common/os.q";
 system"l src/common/mem.q";
 system"l src/common/cgroup.q";
+system"l src/common/housekeeping.q";
 
 // get env vars and set intial value for variables
 .primary.starttime:0Np;
@@ -45,6 +46,11 @@ system"l src/common/cgroup.q";
 .primary.lastjobid:0;
 .primary.minheadroom:0f^"F"$getenv`MIN_HEADROOM;
 .primary.estimatemargin:1f^"F"$getenv`ESTIMATE_MARGIN;
+.primary.savedtables:(`$"," vs getenv`SAVED_TABLES) except `;
+.primary.tabledir:getenv`TABLE_DIR;
+.primary.jobsmaxrows:"J"$getenv`JOBS_MAX_ROWS;
+.primary.jobsmaxage:`second$"J"$getenv`JOBS_MAX_AGE_SECS;
+.primary.purgeinterval:"J"$getenv`PURGE_INTERVAL_SECS;
 
 // dict of secondaries ids to their pids that the primary started
 .primary.spawned:(`long$())!`int$();
@@ -69,7 +75,7 @@ system"l src/common/cgroup.q";
     lastheartbeat: .z.p; consecutivefails: 0i; healthy: 1b; spawned: info[`id] in key .primary.spawned;
     starttime: .z.p; registeredtime: .z.p; tasktypes: (); currenttask: 0N; rssanon: 0N; vmrss: 0N; memtime: 0Np]);
   .log.info "secondary ", string[info`id], " registered at: ", string .z.p;
-  .primary.resultsdir
+  .primary.resultsroot
  };
 
 // called by each secondary to let the primary know it is not idle
@@ -232,11 +238,13 @@ system"l src/common/cgroup.q";
     error:"task ",string[fail`taskid]," failed (",string[fail`reason],"): ",fail`err;
     update state:`failed, finishedtime:.z.p, err:enlist error from `jobs where jobid = jid;
     .primary.canceljob jid;
+    .primary.save[];
     :.log.warn "job ",string[jid]," failed: ",error];
   if[all states=`done;
     bytesize:exec sum resultbytes from tasks where jobid=jid;
     update state:`done, finishedtime:.z.p, resultbytes:bytesize from `jobs where jobid = jid;
-    .log.info "job ",string[jid]," is done: ",string[count states]," tasks, ",.primary.mb bytesize];
+    .log.info "job ",string[jid]," is done: ",string[count states]," tasks, ",.primary.mb bytesize;
+    .primary.save[]];
  };
 
 // if a task fails that is part of a bigger job it will cancel the remaining tasks for that job that havent started
@@ -478,8 +486,8 @@ system"l src/common/cgroup.q";
   .primary.respawnsecondary secid;
  };
 
-// quitting the primary kills any spawned secondaries
-.z.exit:{ if[count .primary.spawned; .primary.stop[]]};
+// quitting the primary saves jobs and tasks tables to disk then kills any spawned secondaries
+.z.exit:{.primary.save[]; if[count .primary.spawned; .primary.stop[]]};
 
 
 // start sequence
@@ -488,17 +496,22 @@ system"l src/common/cgroup.q";
   if[not count .primary.resultsroot; '"RESULTS_DIR is not set"];
   if[not .primary.minheadroom within 0 0.99; '"MIN_HEADROOM must be from 0 to 0.99"];
   if[not .primary.estimatemargin>0; '"ESTIMATE_MARGIN must be above 0"];
-  .primary.resultsdir::.primary.resultsroot,"/",ssr[string .primary.starttime;":";"."];
-  .os.mkdir .primary.resultsdir;
-  .log.info "task results will be saved in ",.primary.resultsdir;
+  if[count bad:.primary.savedtables except tables[]; '"SAVED_TABLES has tables that don't exist: ",", " sv string bad];
+  if[not null .primary.purgeinterval; if[not .primary.purgeinterval>0; '"PURGE_INTERVAL_SECS must be above 0"]];
+  .os.mkdir .primary.resultsroot;
+  .log.info "task results will be saved in ",.primary.resultsroot;
   .primary.pollmem[];
   .primary.cgroupdir:: .cgroup.dir[];
   .primary.oomkills:: .cgroup.oomkills .primary.cgroupdir;
+  if[count .primary.tabledir; .os.mkdir .primary.tabledir; .primary.loadtable each .primary.savedtables];  // load in the jobs and tasks tables
+  .primary.purge[];                                                                                        // delete any expired jobs/tasks
+  .primary.lastjobid::max .primary.lastjobid, 0,"J"$string key hsym `$.primary.resultsroot;
   if[.primary.spawnsecondaries; .primary.spawn each 1+til .primary.numsecondaries];
   .timer.addjob.custom[`stalecheck; {.primary.check[]}; (); 1; 2; ()!()];
   .timer.addjob.custom[`dispatch; {.primary.dispatch[]}; (); 1; 2; ()!()];
   .timer.addjob.custom[`mempoll; {.primary.pollmem[]}; (); 1; 2; ()!()];
   .timer.addjob.custom[`timeoutcheck; {.primary.checktimeouts[]}; (); 1; 2; ()!()];
+  if[not null .primary.purgeinterval; .timer.addjob.custom[`purge; {.primary.purge[]}; (); .primary.purgeinterval; 2; ()!()]];
   .log.info "primary started, listening on ",string system "p";
  };
 
