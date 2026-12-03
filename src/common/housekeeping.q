@@ -50,7 +50,6 @@
   count jids
  };
 
-
 // delete old log files for primary and secondaries
 .primary.purgelogs:{
   if[null .primary.logagedays; :0];
@@ -60,6 +59,6 @@
   oldlogs:oldlogs except currentlogs;
   if[not count oldlogs; :0];
   .log.info "deleting log files older than ",string[.primary.logagedays]," days: ",", " sv oldlogs;
-  {@[.os.del; x; ::]} each oldlogs;
+  {@[.os.del; x; {[file;error] .log.warn "could not delete ",file,": ",error} x]} each oldlogs;
   count oldlogs
  };
