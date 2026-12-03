@@ -4,7 +4,12 @@ system "l tests/helpers/it.q";
 / run with: bash tests/integration.sh jobs
 
 .jb.wait:{[f;secs] end:.z.p+`timespan$1e9*secs; while[(not f[]) and .z.p<end; system "sleep 0.2"]; f[]};
-.jb.job:{[tt;a;p] .it.q ({.primary.newjob . x}; (tt;a;p))};
+/ submit a job as a user would: the call waits until the job finishes, then returns its id. A done job returns the
+/ dict with its jobid; a failed job throws its error, so its id is the newest in jobs
+.jb.job:{[tasktype; args; params]
+  r:@[.it.q; (`.primary.newjob; tasktype; args; params); {[e] e}];
+  $[99h=type r; r`jobid; .it.q ({exec max jobid from jobs}; ::)]
+ };
 .jb.state:{[j] .it.q ({first exec state from jobs where jobid=x}; j)};
 .jb.row:{[j] .it.q ({first 0!select from jobs where jobid=x}; j)};
 .jb.tasks:{[j] .it.q ({`taskid xasc 0!select from tasks where jobid=x}; j)};

@@ -23,7 +23,7 @@
 
 // any incoming message is evaluated here either it runs or if it cant send the reason back to the user
 .primary.handler:{[msg]
-  if[not .primary.lockdown; :value msg];
+  if[(0=.z.w) or not .primary.lockdown; :value msg];
   if[count error:.primary.denied[.z.w; msg];
     .log.warn "refused a call from ",string[.z.u],": ",error;
     'error];

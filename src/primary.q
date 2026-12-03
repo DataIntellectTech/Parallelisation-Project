@@ -14,6 +14,7 @@ system"l src/common/os.q";
 system"l src/common/mem.q";
 system"l src/common/cgroup.q";
 system"l src/common/housekeeping.q";
+system"l src/common/access.q";
 
 // get env vars and set intial value for variables
 .primary.starttime:0Np;
@@ -53,7 +54,7 @@ system"l src/common/housekeeping.q";
 .primary.jobsmaxage:`second$"J"$getenv`JOBS_MAX_AGE_SECS;
 .primary.purgeinterval:"J"$getenv`PURGE_INTERVAL_SECS;
 .primary.lockdown:"B"$getenv`LOCKDOWN;
-.primary.userfuncs: `$"," vs getenv`USER_FUNCS;
+.primary.userfuncs:(`$"," vs getenv`USER_FUNCS) except `;
 
 // dict of secondaries ids to their pids that the primary started
 .primary.spawned:(`long$())!`int$();
@@ -69,6 +70,9 @@ system"l src/common/housekeeping.q";
 
 // restarts so far, by secondary id
 .primary.respawns:(`long$())!`long$();
+
+// jobs waiting to be completed mapping job id to the handle that called it
+.primary.waiting:(`long$())!`int$();
 
 // when a secondary starts add it to the secondaries table
 // example run:
@@ -201,7 +205,8 @@ system"l src/common/housekeeping.q";
   tid
  };
 
-// splits a job up into individual tasks; example uses below
+// splits a job up into individual tasks, when called over a handle it will make the user wait until the job is complete
+// then .primary.reply will send the result back to the user
 // .primary.newjob[`vwap; 2026.01.01 2026.01.02 2026.01.03; ([priority:1])]
 // .primary.newjob[`vwap; 2026.01.01 2026.01.02 2026.01.03; ()!()]
 .primary.newjob:{[tasktype; args; params]
@@ -225,6 +230,9 @@ system"l src/common/housekeeping.q";
   pri:params`priority;
   `jobs upsert (jid; tasktype; .z.u;`int$count ids; pri; `running; .z.p; 0Np; 0N; "");
   .log.info "new job ",string[jid]," for ",string[.z.u],": ",string[count ids]," ",string[tasktype]," tasks (",string[first ids],"..",string[last ids],"), priority ",string pri;
+  if[0<>.z.w;
+    .primary.waiting[jid]:.z.w;
+    if[not @[{-30!x; 1b}; (::); 0b]; .primary.waiting _: jid]];
   .primary.dispatch[];
   jid
  };
@@ -242,12 +250,14 @@ system"l src/common/housekeeping.q";
     update state:`failed, finishedtime:.z.p, err:enlist error from `jobs where jobid = jid;
     .primary.canceljob jid;
     .primary.save[];
+    .primary.reply jid;
     :.log.warn "job ",string[jid]," failed: ",error];
   if[all states=`done;
     bytesize:exec sum resultbytes from tasks where jobid=jid;
     update state:`done, finishedtime:.z.p, resultbytes:bytesize from `jobs where jobid = jid;
     .log.info "job ",string[jid]," is done: ",string[count states]," tasks, ",.primary.mb bytesize;
-    .primary.save[]];
+    .primary.save[];
+    .primary.reply jid];
  };
 
 // if a task fails that is part of a bigger job it will cancel the remaining tasks for that job that havent started
@@ -469,10 +479,26 @@ system"l src/common/housekeeping.q";
   overcap
  };
 
+// for users connecting via ipc and sync msg, it will send a user the job id and the results paths once it is done
+.primary.reply:{[jid]
+  if[not jid in key .primary.waiting; :()];
+  h:.primary.waiting jid;
+  .primary.waiting:.primary.waiting _ jid;
+  help:"to load the result run: raze get each h(`.primary.jobpaths; ",string[jid],")";
+  respath:$[`done=jobs[jid]`state; 
+    (h; 0b; ([jobid: jid; resultpaths: .primary.jobpaths jid; helpmsg: help])); 
+    (h; 1b; "job ",string[jid]," failed: ",jobs[jid]`err)];
+  @[{-30!x}; respath; {[error] .log.warn "could not send a job's result to its user: ",error}];
+  .log.info "sent the result of job ",string[jid]," to handle ",string h;
+ };
+
+
 
 // if a secondary loses connection mark it as closed, fail its task and try to respawn it if under RESPAWN_MAX
 // a task killed for memory (oom) is retried once, on its own: see .primary.retry
 .z.pc:{[h]
+  // a user waiting on a result who disconnects can be removed
+  .primary.waiting:(where not .primary.waiting=h)#.primary.waiting;
   secid: first exec id from secondaries where handle=h;
   if[null secid; :()];
   tid: first exec currenttask from `secondaries where id=secid;
@@ -501,6 +527,7 @@ system"l src/common/housekeeping.q";
   if[not .primary.estimatemargin>0; '"ESTIMATE_MARGIN must be above 0"];
   if[count bad:.primary.savedtables except tables[]; '"SAVED_TABLES has tables that don't exist: ",", " sv string bad];
   if[not null .primary.purgeinterval; if[not .primary.purgeinterval>0; '"PURGE_INTERVAL_SECS must be above 0"]];
+  .log.info $[.primary.lockdown; "lockdown on, users can call: ",", " sv string .primary.userfuncs; "lockdown off: anyone connecting can run anything"];
   .os.mkdir .primary.resultsroot;
   .log.info "task results will be saved in ",.primary.resultsroot;
   .primary.pollmem[];
