@@ -40,7 +40,7 @@
   // delete the old results on disk
   paths:exec resultpath from tasks where taskid in tids, not null resultpath;
   dirs:distinct {first ` vs x} each paths;
-  {.os.deldir 1_string x} each dirs;
+  {@[.os.deldir; x; {[dir;error] .log.warn "could not delete ",string[dir],": ",error} x]} each dirs;
   // delete old tasks and jobs
   delete from `tasks where taskid in tids;
   .log.info "purge: deleted ",string[count tids]," tasks";
