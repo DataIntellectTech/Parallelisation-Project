@@ -45,7 +45,7 @@
   delete from `tasks where taskid in tids;
   .log.info "purge: deleted ",string[count tids]," tasks";
   delete from `jobs where jobid in jids;
-  if[count jids; .log.info "purge: deleted ",string[count jids]," jobs: ",", " sv string jids];
+  .log.info "purge: deleted ",string[count jids]," jobs: ",", " sv string jids;
   .primary.save[];
   count jids
  };
