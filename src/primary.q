@@ -52,6 +52,8 @@ system"l src/common/housekeeping.q";
 .primary.jobsmaxrows:"J"$getenv`JOBS_MAX_ROWS;
 .primary.jobsmaxage:`second$"J"$getenv`JOBS_MAX_AGE_SECS;
 .primary.purgeinterval:"J"$getenv`PURGE_INTERVAL_SECS;
+.primary.lockdown:"B"$getenv`LOCKDOWN;
+.primary.userfuncs: `$"," vs getenv`USER_FUNCS;
 
 // dict of secondaries ids to their pids that the primary started
 .primary.spawned:(`long$())!`int$();
@@ -272,7 +274,7 @@ system"l src/common/housekeeping.q";
 .primary.estimatemem:{[ttype; jobargs]
   h:0!select args, state, reason, used:memafter-membefore, memafter, memestimate from tasks where tasktype=ttype, state in `done`failed;
   if[not count h; :([estimate:0N; run:1b; reason:""])];   // never run before: nothing to go on, so let it run and learn from it
-  est:max 0N,exec used from h where state=`done;
+  est:$[count u:exec used from h where state=`done, not null used; max u; 0N];
   kcap:.primary.memcap^.primary.cgroupcap;                // the kernel's cap: CGROUP_MEM_LIMIT, or GLOBAL_MEM_LIMIT if that isn't set
   if[(not null kcap) and est>=kcap;
     :([estimate:est; run:0b; reason:string[ttype]," tasks need about ",.primary.mb[est],", at or over the kernel's cap of ",.primary.mb kcap])];
