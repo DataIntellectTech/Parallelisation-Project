@@ -492,6 +492,8 @@ system"l src/common/access.q";
   .log.info "sent the result of job ",string[jid]," to handle ",string h;
  };
 
+// just so we can have users query the jobs and tasks tables as whitelisted functions. Can also query the other tables if needed
+.primary.gettable:{[tab] 0!value tab};
 
 
 // if a secondary loses connection mark it as closed, fail its task and try to respawn it if under RESPAWN_MAX
