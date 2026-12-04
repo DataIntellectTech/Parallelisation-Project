@@ -2,4 +2,5 @@
 results/
 logs/
 state/
+bench/
 .idea/workspace.xml
