@@ -55,6 +55,7 @@ system"l src/common/access.q";
 .primary.purgeinterval:"J"$getenv`PURGE_INTERVAL_SECS;
 .primary.lockdown:"B"$getenv`LOCKDOWN;
 .primary.userfuncs:(`$"," vs getenv`USER_FUNCS) except `;
+.primary.seccode:getenv`SEC_CODE; 
 
 // dict of secondaries ids to their pids that the primary started
 .primary.spawned:(`long$())!`int$();
@@ -78,6 +79,7 @@ system"l src/common/access.q";
 // example run:
 // .primary.register ([id:5; pid:4000i; host:`localhost])
 .primary.register:{[info]
+  if[info[`id] in .primary.usedids[]; '"secondary ",string[info`id]," is already registered"];
   `secondaries upsert ([id: info`id; handle: .z.w; pid: info`pid; host: info`host; status: `free;
     lastheartbeat: .z.p; consecutivefails: 0i; healthy: 1b; spawned: info[`id] in key .primary.spawned;
     starttime: .z.p; registeredtime: .z.p; tasktypes: (); currenttask: 0N; rssanon: 0N; vmrss: 0N; memtime: 0Np]);

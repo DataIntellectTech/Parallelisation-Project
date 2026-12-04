@@ -1,6 +1,7 @@
-/ unit specs for lockdown: .primary.denied decides whether a message from a handle may run
-/ it takes the handle and the message as arguments, so no connection is needed. The handler's own checks (lockdown off,
-/ handle 0 is this process) need a real connection, so they're covered in tests/integration/lockdown_spec.q
+/ unit specs for lockdown: .primary.denied decides whether a message from a handle may run, and .primary.register
+/ refuses an id that's already live
+/ denied takes the handle and the message as arguments, so no connection is needed. The handler's own checks (lockdown
+/ off, handle 0 is this process) need a real connection, so they're covered in tests/integration/lockdown_spec.q
 / run: tests/run.sh tests/unit/access_spec.q
 
 setenv[`SPAWN_SECONDARY;enlist "0"];
@@ -10,11 +11,14 @@ if[not `primary in key `; system "l src/primary.q"];
 .ut.acuser:7i;
 .ut.acsec:8i;
 
-/ empty tables, one secondary registered on .ut.acsec, and a fixed user list so the tests don't depend on the config
+/ empty tables, one secondary registered on .ut.acsec, and a fixed user list and registration code so the tests don't
+/ depend on the config; logs silenced, as register logs
 .ut.acreset:{[]
   system "l schemas/primarytables.q";
   `secondaries upsert ([id:1; handle:.ut.acsec; pid:101i; status:`free]);
   .tst.mock[`.primary.userfuncs; `.primary.newjob`.primary.jobpaths`.primary.status];
+  .tst.mock[`.primary.seccode; "testcode"];
+  .tst.mock[`.log.info; {[x] ::}];
  };
 
 / 1b if message msg from handle h may run
@@ -78,8 +82,13 @@ if[not `primary in key `; system "l src/primary.q"];
   before{
     .ut.acreset[];
     };
-  should["let anyone register, since a new secondary isn't in the table yet"]{
-    1b musteq .ut.acallowed[99i; (`.primary.register; ([id:2; pid:102i; host:`localhost]))];
+  should["let a new secondary register with the registration code"]{
+    1b musteq .ut.acallowed[99i; (`.primary.register; ([id:2; pid:102i; host:`localhost; seccode:"testcode"]))];
+    };
+  should["refuse register without the code, or with the wrong one"]{
+    0b musteq .ut.acallowed[99i; (`.primary.register; ([id:2; pid:102i; host:`localhost]))];
+    0b musteq .ut.acallowed[99i; (`.primary.register; ([id:2; pid:102i; host:`localhost; seccode:"guess"]))];
+    0b musteq .ut.acallowed[99i; enlist `.primary.register];
     };
   should["allow a registered secondary its functions"]{
     1b musteq .ut.acallowed[.ut.acsec; (`.primary.heartbeatcheck; 1000)];
@@ -92,5 +101,22 @@ if[not `primary in key `; system "l src/primary.q"];
     update status:`closed from `secondaries where id=1;
     0b musteq .ut.acallowed[.ut.acsec; (`.primary.heartbeatcheck; 1000)];
     1b musteq .ut.acallowed[.ut.acsec; (`.primary.status; ::)];
+    };
+ };
+
+.tst.desc[".primary.register - ids"]{
+  before{
+    .ut.acreset[];
+    };
+  should["refuse an id that's already registered and live, and leave the live secondary alone"]{
+    e:@[.primary.register; ([id:1; pid:999i; host:`localhost]); {[e] e}];
+    1b musteq e like "*already registered*";
+    .ut.acsec musteq secondaries[1]`handle;
+    101i musteq secondaries[1]`pid;
+    };
+  should["let a closed secondary's id register again, as a respawn does"]{
+    update status:`closed from `secondaries where id=1;
+    .primary.register ([id:1; pid:999i; host:`localhost]);
+    999i musteq secondaries[1]`pid;
     };
  };

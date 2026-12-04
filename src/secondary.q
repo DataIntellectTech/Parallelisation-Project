@@ -19,7 +19,8 @@ if[count .secondary.hdb:getenv `HDB_DIR;
 // get the id from start cmd
 .secondary.opts: .Q.opt .z.x;
 .secondary.id: "J"$first .secondary.opts`id;
-.secondary.info:([id: .secondary.id; pid: .z.i; host: .z.h]);
+.secondary.seccode: getenv `SEC_CODE;
+.secondary.info:([id: .secondary.id; pid: .z.i; host: .z.h; seccode: .secondary.seccode]);
 
 // used to connect and register with primary
 .secondary.connect:{
