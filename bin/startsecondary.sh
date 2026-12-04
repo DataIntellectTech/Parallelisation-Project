@@ -14,7 +14,7 @@ if [[ ! "$ID" =~ ^[1-9][0-9]*$ ]]; then
   exit 1
 fi
 
-# set -a exports every variable the file sets, so q can read them with getenv later
+# set -a exports every variable the file sets, so q can read them with getenv later (including SEC_CODE, to register)
 set -a
 source "$CONFIG"
 set +a
@@ -23,13 +23,18 @@ set +a
 export QHOME="$KDBX_HOME"
 THREADS="${THREADS:-1}"
 
+# pass -g only if GC_MODE is set, the same as the primary does for the secondaries it spawns
+GCARG=""
+if [[ -n "${GC_MODE:-}" ]]; then GCARG="-g $GC_MODE"; fi
+
 # used for creating logs
 # todo: have it create the absolute path
 mkdir -p logs
 LOG="logs/sec$ID.$(date -u +%Y.%m.%dD%H.%M.%S).log"
 
 # nohup to run in the background; to run interactively just use x src/secondary.q -id <id>
-nohup "$KDBX_HOME/bin/q" src/secondary.q -id "$ID" -s "$THREADS" < /dev/null >> "$LOG" 2>&1 &
+# $GCARG is unquoted on purpose: "-g 1" becomes two arguments, and empty adds nothing
+nohup "$KDBX_HOME/bin/q" src/secondary.q -id "$ID" -s "$THREADS" $GCARG < /dev/null >> "$LOG" 2>&1 &
 
 echo $! > "logs/sec$ID.pid"
-echo "startsecondary: id $ID, threads $THREADS, primary port $PRIMARY_PORT, config $CONFIG, pid $!, log $LOG"
+echo "startsecondary: id $ID, threads $THREADS, gc ${GC_MODE:-default}, primary port $PRIMARY_PORT, config $CONFIG, pid $!, log $LOG"

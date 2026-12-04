@@ -27,6 +27,7 @@ system"l src/common/access.q";
 .primary.stopgraceperiod:"J"$getenv`STOP_GRACE_PERIOD_SECS;
 .primary.qbin:getenv[`KDBX_HOME],"/bin/q";
 .primary.secondarythreads:1|"J"$getenv`THREADS;
+.primary.gcmode:getenv`GC_MODE;                             // each secondary's -g: 0 deferred (q's default), 1 immediate; empty: not passed
 .primary.tasktimeout:`time$"J"$getenv `TASK_TIMEOUT_MS;
 .primary.taskretries:"I"$getenv`TASK_RETRIES_MAX;
 .primary.tasktypes:`$"," vs getenv`TASK_TYPES;
@@ -134,7 +135,7 @@ system"l src/common/access.q";
 
 // used to start a secondary process
 .primary.spawncmd:{
-  " " sv (.primary.qbin; "src/secondary.q"; "-id"; string x; "-s"; string .primary.secondarythreads)
+  " " sv (.primary.qbin; "src/secondary.q"; "-id"; string x; "-s"; string .primary.secondarythreads),$[count .primary.gcmode; ("-g"; .primary.gcmode); ()]
  };
 
 // ids taken right now: registered and still connected
@@ -152,6 +153,8 @@ system"l src/common/access.q";
 // example usage:
 // .primary.spawn 1
 .primary.spawn:{
+  if[not (type x) in -5 -6 -7h; '"a secondary's id must be a whole number"];
+  if[not x within 1 1000; '"a secondary's id must be from 1 to 1000"];
   if[x in .primary.usedids[];
     .log.warn "secondary ",string[x]," already exists; next available id is ",string .primary.nextid[];
     :()];

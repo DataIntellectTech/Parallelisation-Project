@@ -286,29 +286,71 @@ The integration tests run with `LOCKDOWN=0` (in `config/integration.env`), excep
 
 ## Benchmarks
 
-The same work run three ways on homer (64 logical CPUs: 32 physical cores on 2 sockets). Each time is the average of 3 runs per task.
-
-| | `vwap`, 50 days | `sumtil`, 50 × 50,000,000 |
-|---|---|---|
-| KDB-X, `-s 0` (one thread) | 3.40s | 4.41s |
-| KDB-X, `-s 8` (`peach`) | 0.62s | 0.67s |
-| Framework, 8 secondaries, 1 thread each | 1.22s | 2.22s |
+The same work run as plain KDB-X with `peach`, and through the framework, on homer (64 logical CPUs: 32 physical cores on 2 sockets). Each time is the average of 3 runs, with no framework memory cap.
+- **Warm:** the HDB is already in the page cache.
+- **Cold:** the page cache is emptied before each run, so the HDB is read from disk.
 
 - **`vwap`:** the VWAP by `date,sym` for each of the HDB's 50 days, one day per task. It reads from disk.
-- **`sumtil`:** `sum til 50000000`, 50 times. Pure compute, about 400MB per task.
-- **KDB-X:** `raze .task.vwap peach days` and `.task.sumtil peach n`, timed with `.z.P`.
+- **`sumtil`:** `sum til 50000000`, 50 times. Pure compute, about 400MB per task, so cold and warm should be the same: a check that emptying the cache only affects disk reads.
+- **KDB-X:** each task over its args with `peach`, timed with `.z.p`.
 - **Framework:** one job of 50 tasks, `finishedtime - submittedtime` from `jobs`.
+- **gc:** `-g 0` is q's default (memory given back to the OS later); `-g 1` gives it back as soon as it's freed. For the framework, it's each secondary's `-g`.
+
+**The main comparisons** (`-g 0`):
+
+| | `vwap`, warm | `vwap`, cold | `sumtil` |
+|---|---|---|---|
+| KDB-X, 1 thread | 3.21s | 56.22s | 4.66s |
+| KDB-X, `-s 8` (`peach`) | 0.61s | 41.22s | 0.84s |
+| KDB-X, `-s 16` (`peach`) | 0.50s | 41.95s | 0.44s |
+| Framework, 8 secondaries × 1 thread | 1.15s | 38.40s | 2.24s |
+| Framework, 8 secondaries × 8 threads | 0.63s | 29.49s | 0.93s |
+| Framework, 8 secondaries × 16 threads | 0.63s | 26.82s | 0.98s |
+| Framework, 16 secondaries × 8 threads | 0.64s | 29.89s | 0.94s |
+
+**All results: KDB-X with `peach`**
+
+| gc | threads (`-s`) | `vwap` warm | `vwap` cold | `sumtil` warm | `sumtil` cold |
+|---|---|---|---|---|---|
+| 0 | 1 | 3.21 | 56.22 | 4.66 | 4.73 |
+| 0 | 8 | 0.61 | 41.22 | 0.84 | 0.81 |
+| 0 | 16 | 0.50 | 41.95 | 0.44 | 0.53 |
+| 1 | 1 | 3.27 | 55.63 | 13.85 | 13.88 |
+| 1 | 8 | 0.63 | 43.66 | 3.48 | 3.28 |
+| 1 | 16 | 0.51 | 41.76 | 2.80 | 2.90 |
+
+**All results: the framework**
+
+| gc | secondaries | threads each | `vwap` warm | `vwap` cold | `sumtil` warm | `sumtil` cold |
+|---|---|---|---|---|---|---|
+| 0 | 1 | 1 | 7.93 | 62.78 | 15.44 | 15.58 |
+| 0 | 1 | 8 | 3.57 | 45.59 | 5.46 | 5.53 |
+| 0 | 1 | 16 | 3.16 | 36.97 | 4.72 | 4.72 |
+| 0 | 8 | 1 | 1.15 | 38.40 | 2.24 | 2.23 |
+| 0 | 8 | 8 | 0.63 | 29.49 | 0.93 | 0.98 |
+| 0 | 8 | 16 | 0.63 | 26.82 | 0.98 | 0.93 |
+| 0 | 16 | 1 | 0.74 | 37.41 | 1.44 | 1.43 |
+| 0 | 16 | 8 | 0.64 | 29.89 | 0.94 | 0.91 |
+| 0 | 16 | 16 | 0.63 | 27.03 | 0.93 | 0.94 |
+| 1 | 1 | 1 | 8.00 | 62.04 | 15.41 | 15.51 |
+| 1 | 1 | 8 | 3.19 | 42.18 | 5.19 | 5.21 |
+| 1 | 1 | 16 | 2.89 | 36.55 | 4.64 | 4.57 |
+| 1 | 8 | 1 | 1.15 | 38.43 | 2.27 | 2.25 |
+| 1 | 8 | 8 | 0.63 | 29.07 | 0.98 | 0.98 |
+| 1 | 8 | 16 | 0.70 | 26.82 | 1.01 | 0.97 |
+| 1 | 16 | 1 | 0.79 | 39.38 | 1.46 | 1.54 |
+| 1 | 16 | 8 | 0.65 | 31.40 | 1.15 | 1.10 |
+| 1 | 16 | 16 | 0.62 | 29.44 | 1.00 | 1.01 |
 
 **What the numbers say**
-- **The framework is 2–3 times faster than a single thread.**
-- **On small, even tasks like these, `peach` is faster than the framework:** about 2 times for `vwap` and 3.4 times for `sumtil`. Every framework task pays a fixed cost:
-  - reading memory from `/proc`, and resetting the peak;
-  - IPC;
-  - writing its result to disk;
-  - a `.Q.gc[]` afterwards.
-- **The bigger `sumtil` gap is mostly the gc.** Each task gives its 400MB back to the OS, so the next one has to get it again. `peach` threads keep their memory and reuse it.
-- **The cost is per task,** so it matters less as tasks get longer.
-- **What the extra time buys:**
+- **Threads in each secondary matter more than more secondaries.** q runs operations such as `sum`, `til` and grouped aggregations over its own threads, so 8 secondaries with 8 threads each are about twice as fast as with 1 (`vwap` 1.15s to 0.63s, `sumtil` 2.24s to 0.93s). Going past 64 threads in all (homer's 64 logical CPUs) gains nothing: 8×16, 16×8 and 16×16 are no faster than 8×8. On homer, use 8 secondaries with `THREADS=8`.
+- **Warm `vwap`: the framework matches `peach -s 8`** (0.63s against 0.61s). Only `peach -s 16` is a little faster (0.50s).
+- **Cold `vwap`: the framework is the fastest,** about 1.5 times faster than the best `peach` (26.82s against 41.22s). Reading the HDB from disk takes most of the time cold. `peach` stops improving after 8 threads, while more secondaries and threads keep more of the HDB being read at once.
+- **`sumtil`: `peach` is about twice as fast** (0.44s against 0.93s). This is the cost of the gc. Each framework task gives its 400MB back to the OS with `.Q.gc[]`, so the next one has to get it again, while `peach` threads keep their memory. KDB-X with `-g 1`, which also gives memory back straight away, takes 2.80s on 16 threads: 3 times slower than the framework.
+- **`-g` makes no difference to the framework,** since it already gives memory back after every task. In KDB-X, `-g 1` makes `sumtil` 3 to 6 times slower, and doesn't change `vwap`.
+- **`sumtil`'s cold and warm times match,** so emptying the cache only changed what reads from disk.
+- **Every framework task pays a fixed cost:** reading memory from `/proc` and resetting the peak, IPC, writing its result to disk, and a `.Q.gc[]`. On 1 secondary this makes the framework slower than plain KDB-X on 1 thread (`vwap` 7.93s against 3.21s). The cost is per task, so it matters less as tasks get longer.
+- **What that cost buys:**
   - a task killed for memory takes out one secondary, not the whole process;
   - a hung task is killed at its timeout;
   - a global memory cap is enforced, and dispatch only sends what fits;
@@ -317,12 +359,7 @@ The same work run three ways on homer (64 logical CPUs: 32 physical cores on 2 s
 
   With `peach`, one memory kill or one error loses every thread's work.
 
-**To reproduce**
-- **Warm the cache first** by running each workload once. A cold `vwap` run takes several seconds, nearly all of it reading the HDB.
-- **KDB-X:** `x -s 8` (or `-s 0`), then load `src/approvedtasks.q` and the HDB.
-- **Framework:** start the primary, then submit `.primary.newjob[`vwap; days; ()!()]` and `.primary.newjob[`sumtil; 50#50000000; ()!()]` on its console, one job at a time.
-
-Full steps are in [the demo guide](docs/demo.md#9-benchmarks).
+To rerun these benchmarks, see [Benchmarking](docs/benchmarking.md).
 
 ## AI usage
 
