@@ -493,7 +493,10 @@ system"l src/common/access.q";
  };
 
 // just so we can have users query the jobs and tasks tables as whitelisted functions. Can also query the other tables if needed
-.primary.gettable:{[tab] 0!value tab};
+.primary.gettable:{[tab] 
+  if[not tab in tables[]; '"not a table, tables are: ",", " sv string tables[]];
+  0!value tab
+ };
 
 
 // if a secondary loses connection mark it as closed, fail its task and try to respawn it if under RESPAWN_MAX
