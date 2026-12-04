@@ -3,7 +3,7 @@
 // save the tables in SAVED_TABLES to TABLE_DIR
 .primary.save:{
   if[0=min count each (.primary.tabledir; .primary.savedtables); :()];
-  .log.info "saving ",(", " sv string .primary.savedtables), "down to ",.primary.tabledir;
+  .log.info "saving tables ",(", " sv string .primary.savedtables), " down to ",.primary.tabledir;
   {[t] (hsym `$.primary.tabledir,"/",string t) set value t} each .primary.savedtables;
  };
 
@@ -15,12 +15,12 @@
   if[t=`jobs;
     r:exec jobid from jobs where state=`running;
     update state:`failed, finishedtime:.z.p, err:(count i)#enlist "primary restarted" from `jobs where jobid in r;
-    .primary.lastjobid:0^exec max jobid from jobs;
+    .primary.lastjobid:0|exec max jobid from jobs;
     if[count r; .log.warn "marked ",string[count r]," jobs as failed, they were running when the primary stopped: ",", " sv string r]];
   if[t=`tasks;
     r:exec taskid from tasks where state in `queued`dispatched`running;
     update state:`failed, reason:`restart, finishedtime:.z.p, err:(count i)#enlist "primary restarted" from `tasks where taskid in r;
-    .primary.lasttaskid:0^exec max taskid from tasks;
+    .primary.lasttaskid:0|exec max taskid from tasks;
     if[count r; .log.warn "marked ",string[count r]," tasks as failed, they were unfinished when the primary stopped"]];
   .log.info "loaded ",string[count value t]," rows into ",string[t]," from ",.primary.tabledir;
   count value t

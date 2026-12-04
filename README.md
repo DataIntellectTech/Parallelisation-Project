@@ -29,11 +29,16 @@ Then edit `config/default.env`. These are the settings to look at first:
 |---|---|
 | `PRIMARY_PORT` | the port the primary listens on |
 | `NUM_SECONDARYS` | how many secondaries the primary starts |
-| `GLOBAL_MEM_LIMIT` | the frameworks memory cap in bytes, for the primary and every secondary together; empty means no cap |
+| `GLOBAL_MEM_LIMIT` | the framework's memory cap in bytes, for the primary and every secondary together; empty means no cap |
 | `CGROUP_MEM_LIMIT` | the kernel's memory cap in bytes, used when starting under a cgroup: above it, the kernel kills a secondary. Must be above `GLOBAL_MEM_LIMIT`, roughly x1.25 |
 | `RESULTS_DIR` | where task results are saved |
 | `TASK_TYPES` | the task types users may run |
 | `HDB_DIR` | an HDB for the secondaries to load, if your tasks need one |
+| `LOCKDOWN` | `1` (default) limits what connecting processes can call: see [Access](#access) |
+| `USER_FUNCS` | the functions users can call when `LOCKDOWN=1` |
+| `SEC_CODE` | the code a secondary must send to register; change it from the default on a real deployment |
+
+Settings for [restarts](#restarts) and [housekeeping](#housekeeping) are described in their own sections.
 
 Run every command from the repo's top folder, as the scripts load files by relative path.
 
@@ -57,7 +62,7 @@ Or use the scripts, which load the config themselves and run the primary in the 
 ```bash
 bin/startprimary.sh                  # under a cgroup capped at CGROUP_MEM_LIMIT
 USE_CGROUP=0 bin/startprimary.sh     # without the kernel's cap
-bin/startsecondary.sh 9              # start one more secondary by hand
+bin/startsecondary.sh 9              # start one more secondary by hand (it reads SEC_CODE from the config)
 bin/stopall.sh                       # stop the primary and every secondary for this config
 ```
 Each script takes the config file as its last argument (default `config/default.env`). Logs go to `logs/`, and the primary's pid to `logs/primary.pid`. To check the kernel's cap on a running primary:
@@ -65,8 +70,7 @@ Each script takes the config file as its last argument (default `config/default.
 cat /sys/fs/cgroup$(cut -d: -f3 /proc/$(cat logs/primary.pid)/cgroup)/memory.max
 ```
 
-
-After starting the primary it will spin up secondaries itself, current default amount is 8.
+When the primary starts, it loads any saved jobs and tasks (see [Restarts](#restarts)), runs housekeeping, then spins up its secondaries itself: 8 by default.
 
 To check that it's up, in the primary:
 ```q
@@ -74,25 +78,27 @@ To check that it's up, in the primary:
 ```
 
 ### Stopping primary and secondaries
-To stop everything, quit the primary (`\\`): it asks its secondaries to exit, and kills any still running after `STOP_GRACE_PERIOD_SECS`. To start one more secondary from the primary, use `.primary.spawn <next available id>`. From a shell, `bin/stopall.sh` stops everything the same way, and kills anything still running after the grace period.
+To stop everything, quit the primary (`\\`): it saves the `jobs` and `tasks` tables, asks its secondaries to exit, and kills any still running after `STOP_GRACE_PERIOD_SECS`. To start one more secondary from the primary, use `.primary.spawn <next available id>`. From a shell, `bin/stopall.sh` stops everything the same way, and kills anything still running after the grace period.
 
 ## Running a job
 
-Work is submitted as **jobs**, from any q session. A job is one task type and a list of args: the primary
-makes one task per arg and runs them across the secondaries.
+Work is submitted as **jobs**, from any q session connected to the primary. A job is one task type and a list of args: the primary makes one task per arg and runs them across the secondaries.
 ```q
 h:hopen 45000
 
-/ one job, three tasks; returns the job id straight away
-j:h(`.primary.newjob; `sumtil; 1000 2000 3000; ()!())
+/ one job, three tasks: the call waits until the job finishes
+r:h(`.primary.newjob; `sumtil; 1000 2000 3000; ()!())
+r`jobid                          / the job's id
+raze get each r`resultpaths      / the results: one file per task, in task order
+r`helpmsg                        / how to load them, and how to get the paths again later
 
-/ repeat until state is `done (or `failed: see err)
-h({jobs x}; j)
-
-/ the results: one file per task, in task order; load and combine them yourself
-paths:h(`.primary.jobpaths; j)
-raze get each paths
+/ the paths again, any time later
+h(`.primary.jobpaths; r`jobid)
 ```
+- **A sync call (`h(...)`)** waits until the job finishes, then returns `jobid`, `resultpaths` and `helpmsg`. If the job fails, the call throws `job N failed: ...`, naming the task that failed and why. While you wait, the primary carries on as normal: dispatching, and answering other users.
+- **An async call (`neg[h](...)`)** runs the job and returns nothing. Find the job in the `jobs` table (below), then get its paths with `.primary.jobpaths` once it's done. Use this for long jobs you don't want to wait for.
+- **On the primary's console,** `.primary.newjob` returns the job id straight away.
+
 For several inputs per task, pass a table: each row becomes one task's args, as a dict.
 
 **Params,** for every task of the job (`()!()` for none):
@@ -111,10 +117,12 @@ h(`.primary.newjob; `vwap; 2014.04.21 2014.04.22; ([priority:10; timeout:00:00:3
 
 **Other calls:**
 ```q
-h({select taskid, state, reason, err from tasks where jobid=x}; j)   / the job's tasks
-h(`.primary.canceljob; j)                                           / cancel its queued tasks
-h".primary.status[]"                                                / the status as a dict
+h(`.primary.gettable; `jobs)                                          / the jobs table: query it in your own process
+select taskid, state, reason, err from h(`.primary.gettable; `tasks) where jobid=7
+h(`.primary.status; ::)                                               / the status as a dict
+h(`.primary.spawn; 9)                                                 / start one more secondary
 ```
+Only the functions in `USER_FUNCS` can be called: see [Access](#access).
 
 **A job is refused before anything runs** (the call errors and no task is made) if:
 - its task type isn't approved, or it has no args;
@@ -125,10 +133,11 @@ h".primary.status[]"                                                / the status
 
 **A job fails** as soon as one of its tasks fails for good, that is, after any retries. Its queued tasks
 are then cancelled and never sent; tasks already running finish. `err` on the job says which task failed
-and why.
+and why, and a user waiting on the job gets the same error.
 
-**Results** are saved under `RESULTS_DIR/<primary start time>/<jobid>/<taskid>`. A task submitted on its
-own, outside a job, goes under `RESULTS_DIR/<primary start time>/nojob/<taskid>`.
+**Results** are saved under `RESULTS_DIR/<jobid>/<taskid>`. A task made on the primary's console with
+`.primary.newtask`, outside a job, goes under `RESULTS_DIR/nojob/<taskid>`. Old jobs and their results are
+deleted by [housekeeping](#housekeeping).
 
 Each job and its tasks record the user who submitted it (`.z.u`: the name the client gives, not checked).
 
@@ -139,9 +148,60 @@ More detail, including the memory estimate and every error message, is in [Jobs]
 2. Add its name to `TASK_TYPES`.
 3. Restart.
 
+## Access
+
+With `LOCKDOWN=1` (the default), a process connecting to the primary can only call:
+- **users:** the functions in `USER_FUNCS`;
+- **secondaries:** `.primary.register`, `.primary.heartbeatcheck` and `.primary.taskupdate`. To register, a secondary must send `SEC_CODE`, and an id that's already running can't register again.
+
+A call must be a function name and its args, e.g. `h(`.primary.status; ::)`. Anything else is refused, the reason is sent back, and the primary logs a warning:
+- q code sent as a string (`h"..."`), or a lambda (`h({...}; x)`);
+- a function that isn't on the caller's list.
+
+HTTP to the primary's port always gets `403 Forbidden`. The primary's own console and its timers aren't affected.
+
+| Setting | What it is |
+|---|---|
+| `LOCKDOWN` | `1` limits calls as above; `0` lets anyone connecting run anything (the integration tests use this) |
+| `USER_FUNCS` | the functions users can call, comma separated |
+| `SEC_CODE` | the code a secondary sends to register. `config/default.env` is in git, so on a real deployment set it in a config only the primary's OS user can read |
+
+This limits what can be called, not who can connect: `.z.u` is whatever name the client sends, and anyone on the machine who knows `SEC_CODE` can register a secondary.
+
+## Restarts
+
+The `jobs` and `tasks` tables are saved to `TABLE_DIR` whenever a job finishes and when the primary stops. They're loaded back when it starts, so job ids, result paths and the learnt memory estimates survive a restart.
+- Jobs and tasks that were running when the primary stopped are marked `failed`, with `err` "primary restarted" (their tasks get reason `restart`). Submit them again.
+- New jobs and tasks carry on from the highest saved ids, so an id is never reused.
+- `.primary.jobpaths` still works for a job that finished before the restart, until housekeeping deletes it.
+
+| Setting | What it is |
+|---|---|
+| `TABLE_DIR` | where the tables are saved; empty means nothing is saved or loaded |
+| `SAVED_TABLES` | which tables to save, comma separated (default `jobs,tasks`) |
+
+## Housekeeping
+
+Old jobs, their results and old logs are deleted when the primary starts, and every `PURGE_INTERVAL_SECS` after that.
+- **Jobs and results:** first, any job that finished (done or failed) more than `JOBS_MAX_AGE_SECS` ago; then the oldest finished jobs over `JOBS_MAX_ROWS`. Deleting a job removes its `RESULTS_DIR/<jobid>` folder, its tasks and its row. A running job is never deleted.
+- **Logs:** `.log` files directly in `LOG_DIR` that were last written more than `LOG_AGE_DAYS` whole days ago, except any a running process is still writing to.
+
+Either can be run by hand on the primary's console:
+```q
+.primary.purgeresults[]      / returns how many jobs it deleted
+.primary.purgelogs[]         / returns how many log files it deleted
+```
+
+| Setting | What it is | Empty means |
+|---|---|---|
+| `JOBS_MAX_AGE_SECS` | how long a finished job and its results are kept | no age limit |
+| `JOBS_MAX_ROWS` | the most finished jobs kept | no row limit |
+| `PURGE_INTERVAL_SECS` | how often the purge runs | only at start-up |
+| `LOG_AGE_DAYS` | how old a log file can get | logs are never deleted |
+
 ## Status
 
-`.primary.status[]` returns a snapshot of the primary as a dict, for code to read:
+`.primary.status[]` returns a snapshot of the primary as a dict, for code to read. From another process, call it as `h(`.primary.status; ::)`.
 
 | Key | What it holds |
 |---|---|
@@ -176,6 +236,8 @@ A closed secondary keeps its last memory reading in the table but is not counted
 - **A secondary the kernel kills for memory** (over `CGROUP_MEM_LIMIT`): its task fails as `oom`
   and isn't retried, since the same args would need the same memory again. Its `memafter` records
   the kernel's cap. The secondary is restarted, up to `RESPAWN_MAX` times.
+- **The primary stops** while jobs are running: on restart, those jobs and their unfinished tasks are
+  marked `failed` (reason `restart`). See [Restarts](#restarts).
 
 Per task, `timeout` and `retriesmax` can be set when it's submitted; otherwise
 `TASK_TIMEOUT_MS` and `TASK_RETRIES_MAX` apply:
@@ -211,7 +273,7 @@ select id, status, rssanon, memtime from secondaries
 .primary.pausecount                                 / how many times dispatch has paused
 ```
 
-**A known overstatement.** A task's `memafter − membefore` includes file pages it read: the peak counts them, but "before" doesn't. For a task that reads an HDB, that's the heap it used **plus** the pages it touched: on a 31-day query, about 145MB more. For tasks that only compute, it's accurate. The kernel keeps no peak for the heap alone, and q's `.Q.w[]`peak` can't be reset for each task, so VmHWM is the only per-task peak available. The error is on the safe side: the cgroup counts file pages too, and an estimate thats too high holds tasks back rather than letting too many run.
+**A known overstatement.** A task's `memafter − membefore` includes file pages it read: the peak counts them, but "before" doesn't. For a task that reads an HDB, that's the heap it used **plus** the pages it touched: on a 31-day query, about 145MB more. For tasks that only compute, it's accurate. The kernel keeps no peak for the heap alone, and q's `.Q.w[]`peak` can't be reset for each task, so VmHWM is the only per-task peak available. The error is on the safe side: the cgroup counts file pages too, and an estimate that's too high holds tasks back rather than letting too many run.
 
 
 ## Tests
@@ -220,6 +282,7 @@ select id, status, rssanon, memtime from secondaries
 tests/run.sh tests/unit          # unit specs (qspec)
 bash tests/integration.sh        # end to end: starts a real primary and secondaries, using config/integration.env
 ```
+The integration tests run with `LOCKDOWN=0` (in `config/integration.env`), except `lockdown_spec.q`, which switches it on.
 
 ## Benchmarks
 
@@ -257,13 +320,14 @@ The same work run three ways on homer (64 logical CPUs: 32 physical cores on 2 s
 **To reproduce**
 - **Warm the cache first** by running each workload once. A cold `vwap` run takes several seconds, nearly all of it reading the HDB.
 - **KDB-X:** `x -s 8` (or `-s 0`), then load `src/approvedtasks.q` and the HDB.
-- **Framework:** start the primary, then submit `.primary.newjob[`vwap; days; ()!()]` and `.primary.newjob[`sumtil; 50#50000000; ()!()]`, one job at a time.
+- **Framework:** start the primary, then submit `.primary.newjob[`vwap; days; ()!()]` and `.primary.newjob[`sumtil; 50#50000000; ()!()]` on its console, one job at a time.
 
 Full steps are in [the demo guide](docs/demo.md#9-benchmarks).
 
 ## AI usage
 
 This project was built with the help of Claude
+
 
 **What it did:**
 - **Code:** Code was written mostly by me checking functions against Claude with the exception of when we needed to get meory stats from the kernal and start with cgroups. Anything in the code that I used Claude for is marked with a `// Claude`.

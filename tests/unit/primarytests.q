@@ -35,6 +35,7 @@ if[not `primary in key `; system "l src/primary.q"];
 
 .tst.desc["can a secondary register with .primary.register"]{
   before{
+    delete from `secondaries;
     `.log.warn mock {};
     `.log.info mock {};
     .primary.register ([id:1; pid:4000i; host:`localhost]);
@@ -74,6 +75,3 @@ if[not `primary in key `; system "l src/primary.q"];
     100 musteq first exec rssanon from secondaries where id = 1;
    };
  };
-
-// .z.pc in integration testing
-// add in table checks that meta is correct and all expected tables are present

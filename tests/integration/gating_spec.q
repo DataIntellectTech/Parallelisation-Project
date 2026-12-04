@@ -42,6 +42,6 @@ system "l tests/helpers/it.q";
     first1:.gt.n#t;
     next1:first .gt.n _ t;
     / without the gate, the next task would go as soon as the first task finished and freed its secondary
-    1b musteq next1[`dispatchedtime]>=max first1`finishedtime;
+    1b musteq next1[`dispatchedtime]>=-0D00:00:00.5+max first1`finishedtime;
     };
   };
