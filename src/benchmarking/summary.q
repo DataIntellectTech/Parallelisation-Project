@@ -38,11 +38,15 @@ alltasks:(`vwap`warm; `vwap`cold; `sumtil`warm; `sumtil`cold);
 main:(("KDB-X, 1 thread"; `kdbx; 0; 1);
   ("KDB-X, `-s 8` (`peach`)"; `kdbx; 0; 8);
   ("KDB-X, `-s 16` (`peach`)"; `kdbx; 0; 16);
+  ("KDB-X, `-s 32` (`peach`)"; `kdbx; 0; 32);
   ("Framework, 8 secondaries × 1 thread"; `framework; 8; 1);
   ("Framework, 8 secondaries × 8 threads"; `framework; 8; 8);
   ("Framework, 8 secondaries × 16 threads"; `framework; 8; 16);
   ("Framework, 16 secondaries × 8 threads"; `framework; 16; 8);
-  ("Framework, 16 secondaries × 16 threads"; `framework; 16; 16));
+  ("Framework, 16 secondaries × 16 threads"; `framework; 16; 16);
+  ("Framework, 32 secondaries × 1 thread"; `framework; 32; 1);
+  ("Framework, 32 secondaries × 8 threads"; `framework; 32; 8);
+  ("Framework, 32 secondaries × 32 threads"; `framework; 32; 32));
 mainrows:{[l;m;s;th] mdrow enlist[l],cell[m;0;s;th] .' (`vwap`warm; `vwap`cold; `sumtil`warm)} .' main;
 
 kdbxconfigs:exec flip (gc; threads) from `gc`threads xasc distinct select gc, threads from spread where mode=`kdbx;

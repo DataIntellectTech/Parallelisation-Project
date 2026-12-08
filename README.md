@@ -286,72 +286,72 @@ The integration tests run with `LOCKDOWN=0` (in `config/integration.env`), excep
 
 ## Benchmarks
 
-The same work run as plain KDB-X with `peach`, and through the framework, on homer (64 logical CPUs: 32 physical cores on 2 sockets), with no framework memory cap.
+The same work run as plain KDB-X with `peach`, and through the framework, on homer (64 logical CPUs: 32 physical cores on 2 sockets), with no framework memory cap and q's default gc (`-g 0`).
 - **Warm:** the HDB is already in the page cache.
 - **Cold:** the page cache is emptied before each run, so the HDB is read from disk.
 
-Where the median and mean are close and the range is small, the figure is steady. Where the mean is well above the median, some runs were much slower.
+Each result is **median / mean** in seconds, from 10 runs. The median is the middle run, so a slow run caused by other work on the machine barely moves it; the mean includes every run. Where the two are close, the figure is steady. Where the mean is well above the median, some runs were much slower.
 
 - **`vwap`:** the VWAP by `date,sym` for each of the HDB's 50 days, one day per task. It reads from disk.
 - **`sumtil`:** `sum til 50000000`, 50 times. Pure compute, about 400MB per task, so cold and warm should be the same: a check that emptying the cache only affects disk reads.
 
-**The main comparisons** (`-g 0`; median / mean / range  all in seconds):
+**The main comparisons** (`-g 0`; median / mean, seconds):
 
 | | `vwap`, warm | `vwap`, cold | `sumtil` |
 |---|---|---|---|
-| KDB-X, 1 thread | 3.24 / 4.90 / 14.54 | 55.60 / 55.73 / 3.08 | 4.70 / 4.71 / 0.15 |
-| KDB-X, `-s 8` (`peach`) | 0.61 / 0.61 / 0.07 | 41.32 / 41.54 / 1.78 | 0.63 / 0.69 / 0.33 |
-| KDB-X, `-s 16` (`peach`) | 0.49 / 0.51 / 0.12 | 42.13 / 43.01 / 6.64 | 0.49 / 0.49 / 0.15 |
-| Framework, 8 secondaries × 1 thread | 1.17 / 1.18 / 0.13 | 38.15 / 39.50 / 9.28 | 2.22 / 2.22 / 0.10 |
-| Framework, 8 secondaries × 8 threads | 0.50 / 0.53 / 0.19 | 29.53 / 29.50 / 0.38 | 0.98 / 0.97 / 0.10 |
-| Framework, 8 secondaries × 16 threads | 0.52 / 0.54 / 0.20 | 26.93 / 26.96 / 0.48 | 0.99 / 0.99 / 0.04 |
-| Framework, 16 secondaries × 8 threads | 0.43 / 0.50 / 0.24 | 28.51 / 29.78 / 5.15 | 0.86 / 0.87 / 0.17 |
-| Framework, 16 secondaries × 16 threads | 0.43 / 0.49 / 0.22 | 27.77 / 27.79 / 2.09 | 0.84 / 0.86 / 0.15 |
+| KDB-X, 1 thread | 3.18 / 3.18 | 55.72 / 55.69 | 4.20 / 4.20 |
+| KDB-X, `-s 8` (`peach`) | 0.58 / 0.58 | 41.01 / 41.38 | 0.73 / 0.73 |
+| KDB-X, `-s 16` (`peach`) | 0.51 / 0.51 | 40.96 / 41.06 | 0.47 / 0.47 |
+| KDB-X, `-s 32` (`peach`) | 0.63 / 0.64 | 35.91 / 35.84 | 0.41 / 0.41 |
+| Framework, 8 secondaries × 1 thread | 1.22 / 1.22 | 38.32 / 38.31 | 2.42 / 2.42 |
+| Framework, 8 secondaries × 8 threads | 0.48 / 0.47 | 29.08 / 29.72 | 0.95 / 0.95 |
+| Framework, 8 secondaries × 16 threads | 0.48 / 0.48 | 26.91 / 26.87 | 0.98 / 0.98 |
+| Framework, 16 secondaries × 8 threads | 0.41 / 0.41 | 29.37 / 29.77 | 0.80 / 0.80 |
+| Framework, 16 secondaries × 16 threads | 0.42 / 0.42 | 28.23 / 28.22 | 0.86 / 0.85 |
+| Framework, 32 secondaries × 1 thread | 0.46 / 0.47 | 36.32 / 36.33 | 0.89 / 0.90 |
+| Framework, 32 secondaries × 8 threads | 0.39 / 0.39 | 29.76 / 30.45 | 0.80 / 0.81 |
+| Framework, 32 secondaries × 32 threads | 0.45 / 0.45 | 32.13 / 32.07 | 0.84 / 0.84 |
 
-**All results: KDB-X with `peach`** (median / mean / range, seconds)
+**All results: KDB-X with `peach`** (median / mean, seconds)
 
 | gc | threads (`-s`) | `vwap` warm | `vwap` cold | `sumtil` warm | `sumtil` cold |
 |---|---|---|---|---|---|
-| 0 | 1 | 3.24 / 4.90 / 14.54 | 55.60 / 55.73 / 3.08 | 4.70 / 4.71 / 0.15 | 4.72 / 4.75 / 0.22 |
-| 0 | 8 | 0.61 / 0.61 / 0.07 | 41.32 / 41.54 / 1.78 | 0.63 / 0.69 / 0.33 | 0.74 / 0.75 / 0.33 |
-| 0 | 16 | 0.49 / 0.51 / 0.12 | 42.13 / 43.01 / 6.64 | 0.49 / 0.49 / 0.15 | 0.49 / 0.55 / 0.32 |
-| 1 | 1 | 3.27 / 3.27 / 0.15 | 55.48 / 55.37 / 1.00 | 13.65 / 13.71 / 0.30 | 13.83 / 13.79 / 0.29 |
-| 1 | 8 | 0.66 / 0.64 / 0.18 | 41.14 / 41.99 / 6.73 | 3.35 / 3.37 / 0.47 | 3.32 / 3.32 / 0.38 |
-| 1 | 16 | 0.50 / 0.50 / 0.14 | 41.64 / 41.62 / 0.86 | 2.71 / 2.75 / 0.36 | 2.85 / 2.85 / 0.39 |
+| 0 | 1 | 3.18 / 3.18 | 55.72 / 55.69 | 4.20 / 4.20 | 4.24 / 4.25 |
+| 0 | 8 | 0.58 / 0.58 | 41.01 / 41.38 | 0.73 / 0.73 | 0.74 / 0.76 |
+| 0 | 16 | 0.51 / 0.51 | 40.96 / 41.06 | 0.47 / 0.47 | 0.46 / 0.48 |
+| 0 | 32 | 0.63 / 0.64 | 35.91 / 35.84 | 0.41 / 0.41 | 0.42 / 0.46 |
 
-**All results: the framework** (median / mean / range, seconds)
+**All results: the framework** (median / mean, seconds)
 
 | gc | secondaries | threads each | `vwap` warm | `vwap` cold | `sumtil` warm | `sumtil` cold |
 |---|---|---|---|---|---|---|
-| 0 | 1 | 1 | 7.94 / 8.22 / 1.99 | 63.42 / 63.21 / 4.02 | 15.57 / 16.00 / 1.92 | 15.63 / 15.62 / 0.11 |
-| 0 | 1 | 8 | 3.47 / 3.46 / 0.46 | 44.09 / 44.08 / 5.62 | 5.53 / 5.52 / 0.35 | 5.50 / 5.50 / 0.16 |
-| 0 | 1 | 16 | 3.09 / 3.09 / 0.23 | 36.55 / 36.71 / 1.15 | 4.67 / 4.70 / 0.35 | 4.81 / 4.78 / 0.28 |
-| 0 | 8 | 1 | 1.17 / 1.18 / 0.13 | 38.15 / 39.50 / 9.28 | 2.22 / 2.22 / 0.10 | 2.24 / 2.23 / 0.02 |
-| 0 | 8 | 8 | 0.50 / 0.53 / 0.19 | 29.53 / 29.50 / 0.38 | 0.98 / 0.97 / 0.10 | 1.00 / 0.99 / 0.07 |
-| 0 | 8 | 16 | 0.52 / 0.54 / 0.20 | 26.93 / 26.96 / 0.48 | 0.99 / 0.99 / 0.04 | 0.95 / 0.95 / 0.08 |
-| 0 | 16 | 1 | 0.69 / 0.71 / 0.10 | 37.22 / 37.26 / 0.77 | 1.35 / 1.36 / 0.22 | 1.36 / 1.37 / 0.18 |
-| 0 | 16 | 8 | 0.43 / 0.50 / 0.24 | 28.51 / 29.78 / 5.15 | 0.86 / 0.87 / 0.17 | 0.86 / 0.86 / 0.15 |
-| 0 | 16 | 16 | 0.43 / 0.49 / 0.22 | 27.77 / 27.79 / 2.09 | 0.84 / 0.86 / 0.15 | 0.88 / 0.89 / 0.14 |
-| 1 | 1 | 1 | 8.18 / 8.29 / 0.89 | 62.33 / 63.57 / 7.37 | 15.36 / 16.05 / 2.66 | 16.54 / 16.63 / 2.49 |
-| 1 | 1 | 8 | 3.28 / 3.33 / 0.44 | 42.73 / 42.89 / 3.51 | 5.36 / 5.36 / 0.40 | 5.26 / 5.28 / 0.31 |
-| 1 | 1 | 16 | 3.02 / 3.01 / 0.34 | 36.64 / 36.85 / 1.36 | 4.68 / 4.70 / 0.38 | 4.70 / 4.67 / 0.43 |
-| 1 | 8 | 1 | 1.17 / 1.19 / 0.14 | 38.23 / 39.23 / 6.33 | 2.27 / 2.25 / 0.20 | 2.26 / 2.25 / 0.09 |
-| 1 | 8 | 8 | 0.49 / 0.52 / 0.22 | 28.88 / 28.94 / 0.58 | 0.97 / 0.96 / 0.14 | 0.93 / 0.94 / 0.12 |
-| 1 | 8 | 16 | 0.53 / 0.57 / 0.25 | 26.55 / 26.58 / 0.90 | 0.99 / 0.99 / 0.11 | 0.96 / 0.96 / 0.08 |
-| 1 | 16 | 1 | 0.73 / 0.73 / 0.18 | 37.85 / 38.42 / 5.46 | 1.34 / 1.37 / 0.18 | 1.43 / 1.43 / 0.25 |
-| 1 | 16 | 8 | 0.44 / 0.50 / 0.27 | 29.22 / 29.90 / 5.54 | 0.84 / 0.93 / 0.37 | 0.95 / 0.96 / 0.33 |
-| 1 | 16 | 16 | 0.44 / 0.49 / 0.24 | 28.25 / 28.36 / 2.94 | 0.82 / 0.88 / 0.25 | 0.91 / 0.91 / 0.21 |
+| 0 | 1 | 1 | 9.12 / 9.14 | 61.20 / 62.76 | 15.55 / 15.54 | 15.54 / 15.54 |
+| 0 | 1 | 8 | 3.31 / 3.31 | 43.22 / 43.80 | 5.36 / 5.37 | 5.42 / 5.39 |
+| 0 | 1 | 16 | 3.10 / 3.12 | 36.89 / 37.90 | 4.86 / 4.89 | 4.90 / 4.89 |
+| 0 | 1 | 32 | 2.61 / 2.62 | 32.93 / 32.93 | 4.44 / 4.43 | 4.40 / 4.39 |
+| 0 | 8 | 1 | 1.22 / 1.22 | 38.32 / 38.31 | 2.42 / 2.42 | 2.47 / 2.46 |
+| 0 | 8 | 8 | 0.48 / 0.47 | 29.08 / 29.72 | 0.95 / 0.95 | 0.95 / 0.96 |
+| 0 | 8 | 16 | 0.48 / 0.48 | 26.91 / 26.87 | 0.98 / 0.98 | 1.01 / 1.00 |
+| 0 | 8 | 32 | 0.54 / 0.55 | 24.93 / 25.09 | 1.06 / 1.06 | 1.06 / 1.06 |
+| 0 | 16 | 1 | 0.65 / 0.65 | 39.10 / 38.80 | 1.31 / 1.31 | 1.33 / 1.33 |
+| 0 | 16 | 8 | 0.41 / 0.41 | 29.37 / 29.77 | 0.80 / 0.80 | 0.81 / 0.82 |
+| 0 | 16 | 16 | 0.42 / 0.42 | 28.23 / 28.22 | 0.86 / 0.85 | 0.84 / 0.84 |
+| 0 | 16 | 32 | 0.46 / 0.46 | 30.62 / 30.66 | 0.87 / 0.87 | 0.88 / 0.88 |
+| 0 | 32 | 1 | 0.46 / 0.47 | 36.32 / 36.33 | 0.89 / 0.90 | 0.94 / 0.95 |
+| 0 | 32 | 8 | 0.39 / 0.39 | 29.76 / 30.45 | 0.80 / 0.81 | 0.80 / 0.79 |
+| 0 | 32 | 16 | 0.42 / 0.42 | 31.16 / 31.17 | 0.82 / 0.82 | 0.81 / 0.81 |
+| 0 | 32 | 32 | 0.45 / 0.45 | 32.13 / 32.07 | 0.84 / 0.84 | 0.83 / 0.83 |
 
 **What the numbers say**
-- **Give each secondary 8 threads.** q runs operations such as `sum`, `til` and grouped aggregations over its own threads, so 8 secondaries with 8 threads each are more than twice as fast as with 1 (`vwap` 1.17s to 0.50s, `sumtil` 2.22s to 0.98s). Beyond 8 threads each, more threads help little, but more secondaries do: 16 × 8 is the fastest setup on homer, about 10 to 15% faster than 8 × 8 by median.
-- **Warm `vwap`: the framework is slightly faster than the best `peach` by median** (0.43s at 16 × 8, against 0.49s at `-s 16`), and level by mean (0.50s against 0.51s). Its runs vary more: a range of 0.24s against 0.12s, as some sessions were noticeably slower than others.
-- **Cold `vwap`: the framework is the fastest,** about 1.5 times faster than the best `peach` by both median and mean (26.93s against 41.32s). Reading the HDB from disk takes most of the time cold. `peach` stops improving after 8 threads, while more secondaries and threads keep more of the HDB being read at once.
-- **Cold runs vary the most,** with ranges of up to about 9s, because a disk read's time depends on whatever else is using the disk. The steadiest cold setups are the framework's 8 × 8 and 8 × 16, with ranges under half a second.
-- **`sumtil`: `peach` is about 1.7 times as fast** (0.49s against 0.84s). This is the cost of the gc. Each framework task gives its 400MB back to the OS with `.Q.gc[]`, so the next one has to get it again, while `peach` threads keep their memory. KDB-X run with `-g 1`, which also gives memory back straight away, takes 2.71s on 16 threads: 3 times slower than the framework.
-- **`-g` makes no difference to the framework,** since it already gives memory back after every task. In KDB-X, `-g 1` makes `sumtil` 3 to 6 times slower, and doesn't change `vwap`.
+- **Give each secondary 8 threads.** q runs operations such as `sum`, `til` and grouped aggregations over its own threads, so 8 secondaries with 8 threads each are more than twice as fast as with 1 (`vwap` 1.22s to 0.48s, `sumtil` 2.42s to 0.95s). More threads than 8 make warm work slower: 8 × 32 takes 0.54s for `vwap` and 1.06s for `sumtil`.
+- **More secondaries help up to 16.** At 8 threads each, going from 8 to 16 secondaries takes warm `vwap` from 0.48s to 0.41s and `sumtil` from 0.95s to 0.80s. 32 secondaries add little more (0.39s and 0.80s).
+- **Warm `vwap`: the framework is about 20 to 25% faster than the best `peach`** (0.39s to 0.41s at 16 or 32 × 8, against 0.51s at `-s 16`). `peach` gets slower again at `-s 32` (0.63s).
+- **Cold `vwap`: the framework is the fastest,** about 1.4 times faster than the best `peach` (24.93s at 8 × 32, against 35.91s at `-s 32`). Reading the HDB from disk takes most of the time cold. Here the best setup is fewer secondaries with more threads: many secondaries reading at once slow each other down, and 32 × 32 takes 32.13s.
+- **`sumtil`: `peach` is about twice as fast** (0.41s against 0.80s). This is the cost of the gc. Each framework task gives its 400MB back to the OS with `.Q.gc[]`, so the next one has to get it again, while `peach` threads keep their memory.
+- **`-g 1` was measured in an earlier run:** it made no difference to the framework, which already gives memory back after every task. It made KDB-X `sumtil` 3 to 6 times slower, and didn't change `vwap`.
 - **`sumtil`'s cold and warm times match,** so emptying the cache only changed what reads from disk.
-- **The biggest gap between median and mean,** KDB-X on 1 thread with warm `vwap` (3.24s against 4.90s, range 14.54s), is one run of 17.7s while the machine was busy. The other eight were 3.19s to 3.33s.
-- **Every framework task pays a fixed cost:** reading memory from `/proc` and resetting the peak, IPC, writing its result to disk, and a `.Q.gc[]`. On 1 secondary this makes the framework slower than plain KDB-X on 1 thread (`vwap` 7.94s against 3.24s). The cost is per task, so it matters less as tasks get longer.
+- **Warm figures are steady:** the median and mean are within 0.01s for almost every setup. Cold figures vary more, as a disk read's time depends on whatever else is using the disk.
+- **Every framework task pays a fixed cost:** reading memory from `/proc` and resetting the peak, IPC, writing its result to disk, and a `.Q.gc[]`. On 1 secondary this makes the framework slower than plain KDB-X on 1 thread (warm `vwap` 9.12s against 3.18s). The cost is per task, so it matters less as tasks get longer.
 - **What that cost buys:**
   - a task killed for memory takes out one secondary, not the whole process;
   - a hung task is killed at its timeout;
@@ -361,52 +361,69 @@ Where the median and mean are close and the range is small, the figure is steady
 
   With `peach`, one memory kill or one error loses every thread's work.
 
+
 To rerun these benchmarks, see [Benchmarking](docs/Benchmarking.md).
 
 ## Tuning performance
 
-What the results above say about setting up the framework, roughly in order of how much each setting matters.
+What the benchmark results say about setting up the framework, roughly in order of how much each setting matters. All figures are medians, with `-g 0`.
 
 ### 1. Give each secondary 8 threads (`THREADS=8`)
 
-This is the biggest single gain. q runs large operations such as `sum`, `til` and grouped aggregations over its own threads, so a secondary with `-s 8` finishes each task much sooner than one with `-s 1`:
+This is the biggest single gain. q runs large operations such as `sum`, `til` and grouped aggregations over its own threads, so a secondary with `-s 8` finishes each task much sooner than one with `-s 1`. More than 8 makes warm work slower:
 
-| 8 secondaries | 1 thread each | 8 threads each |
-|---|---|---|
-| `vwap`, warm | 1.17s | 0.50s |
-| `sumtil` | 2.22s | 0.98s |
-
-Beyond 8, more threads per secondary help little, except for tasks that read a lot from disk (see 4).
+| 8 secondaries | 1 thread each | 8 | 16 | 32 |
+|---|---|---|---|---|
+| `vwap`, warm | 1.22s | **0.48s** | 0.48s | 0.54s |
+| `sumtil` | 2.42s | **0.95s** | 0.98s | 1.06s |
 
 Each thread can use some memory of its own. After changing `THREADS`, compare a few tasks' `memafter` in `tasks` against before, as it affects the memory estimates.
 
 ### 2. Choose the number of secondaries by memory, then by CPU
 
-More secondaries only help if their tasks can all run at once.
+More secondaries help up to about 16:
 
+| 8 threads each | 8 secondaries | 16 | 32 |
+|---|---|---|---|
+| `vwap`, warm | 0.48s | **0.41s** | 0.39s |
+| `sumtil` | 0.95s | **0.80s** | 0.80s |
+
+But they only help if their tasks can all run at once:
 - **Memory first:** dispatch holds tasks back once memory would go over `GLOBAL_MEM_LIMIT`, so secondaries beyond what fits under the cap sit idle. A rough guide:
 
   `NUM_SECONDARYS ≈ GLOBAL_MEM_LIMIT ÷ a typical task's peak memory`
 
-  You can read a task type's peak from `memafter` in `tasks`. With the 4GB cap and `sumtil` at about 400MB a task, that's about 8. At 30GB it would be 16 or more.
-- **Then CPU:** keep `NUM_SECONDARYS × THREADS` around the number of logical CPUs (64 on homer). 16 × 8 (128 threads) was the fastest setup on a quiet homer, about 10 to 15% faster than 8 × 8. But homer is shared, and going past the CPU count slows everyone else down too, and made the cold times less steady.
-- **Never use 1 secondary:** it's slower than plain KDB-X on one thread.
+  You can read a task type's peak from `memafter` in `tasks`. With the 4GB cap and `sumtil` at about 400MB a task, that's about 8. At 30GB it's 16 or more.
+- **Then CPU:** 16 × 8 is 128 threads on homer's 64 logical CPUs. It was fast here, but on a shared machine going well past the CPU count slows everyone else down too. 32 × 8 gains almost nothing over 16 × 8 for twice the processes.
+- **The task count matters too.** A job's tasks go out in rounds of one per secondary, so 50 tasks take 7 rounds on 8 secondaries, 4 on 16 and 2 on 32. A job splits most evenly when its task count is a multiple of the secondaries.
+- **Never use 1 secondary:** it's slower than plain KDB-X on one thread, even with 32 threads.
 
 If dispatch pauses often (`.primary.pausecount` rising, `.primary.pausedtotal` large), there are more secondaries than the cap can feed. Either raise `GLOBAL_MEM_LIMIT`, if the machine has the memory, or reduce `NUM_SECONDARYS`.
 
 ### 3. Leave gc at q's default (`GC_MODE` empty)
 
-`-g 1` made no difference to the framework, because each secondary already runs `.Q.gc[]` after every task.
+In an earlier run, `-g 1` made no difference to the framework, because each secondary already runs `.Q.gc[]` after every task.
 
-### 4. For jobs that read a lot from disk, use more threads
+### 4. For jobs that read a lot from disk, use fewer secondaries with more threads
 
-When the HDB isn't in the page cache, most of the time is spent reading it. More secondaries and threads keep more reads going at once: cold `vwap` took 29.5s at 8 × 8 and 26.9s at 8 × 16, against 41s for the best `peach`. If most jobs read data that isn't already cached, try `THREADS=16`. The second run of the same data is much faster anyway, once it's cached (about 0.5s warm, against about 27s cold).
+When the HDB isn't in the page cache, most of the time is spent reading it. Many secondaries reading at once slow each other down, while more threads in each one help:
+
+| Cold `vwap` | |
+|---|---|
+| 8 × 32 | **24.93s** |
+| 8 × 16 | 26.91s |
+| 16 × 16 | 28.23s |
+| 8 × 8 | 29.08s |
+| 32 × 32 | 32.13s |
+| Best `peach` (`-s 32`) | 35.91s |
+
+If most jobs read data that isn't already cached, use 8 secondaries with `THREADS=16` or 32. The second run over the same data is much faster anyway, once it's cached (under 0.5s warm, against about 25s cold).
 
 ### 5. Make tasks big enough to be worth sending
 
 Every task pays a fixed cost: reading memory from `/proc`, IPC, writing its result to disk, and a `.Q.gc[]`. On one secondary, against plain KDB-X on one thread, that came to roughly:
-- **0.1s per task for `vwap`;**
-- **0.2s per task for `sumtil`,** most of it getting 400MB back from the OS after each gc.
+- **0.12s per task for `vwap`;**
+- **0.23s per task for `sumtil`,** most of it getting 400MB back from the OS after each gc.
 
 Tasks that take a second or less spend a large share of their time on this. Where you can, give each task more work: several days per task rather than one, for example. Each task should take several seconds, or longer.
 
@@ -418,16 +435,16 @@ Tasks that take a second or less spend a large share of their time on this. Wher
 
 | Workload | `NUM_SECONDARYS` | `THREADS` | `GC_MODE` |
 |---|---|---|---|
-| General (the default) | 8 | 8 | empty |
-| Mostly reading data not already cached | 8 | 16 | empty |
-| A quiet machine with a large memory cap (30GB) | 16 | 8 | empty |
+| General, under the 4GB cap (the default) | 8 | 8 | empty |
+| General, with enough memory (e.g. a 30GB cap) | 16 | 8 | empty |
+| Mostly reading data not already cached | 8 | 16 or 32 | empty |
 
 ### Checking a change
 
 To compare settings on your own tasks:
 1. Add the task type to `src/approvedtasks.q` and to `TASK_TYPES`.
-2. Add its args to the `args` dictionary in both `baseline.q` and `benchjob.q`.
-3. Run it with `TASKS="<your task>"`, and the settings you're comparing in `SECS` and `THREADS_LIST`.
+2. Add its args to the `args` dictionary in both `src/benchmarking/baseline.q` and `src/benchmarking/benchjob.q`.
+3. Run it with `TASKS="<your task>"`, and the settings you're comparing in `SECS` and `THREADS_LIST`. See [Benchmarking](docs/Benchmarking.md).
 
 ## AI usage
 
@@ -438,3 +455,4 @@ This project was built with the help of Claude
 - **Code:** Code was written mostly by me checking functions against Claude with the exception of when we needed to get meory stats from the kernal and start with cgroups. Anything in the code that I used Claude for is marked with a `// Claude`.
 - **Tests:** most of the specs were AI-written, I made some corrections and fixes. Claude helped install qspec. I started off reviewing teh unit and integreation tests but along the way it seemed it was only style issues so just ran them and reported errors back to Claude for it to fix
 - **Docs:** first drafts of these docs
+- **Benchmarking:** used for benchmarking scripts and analysis

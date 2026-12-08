@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# the benchmark matrix: plain KDB-X (peach) and the framework, for each gc mode, thread count, secondary count and
-# cache state. Results are appended to bench/results.csv; summarise with: x src/benchmarking/summary.q
+# the benchmark matrix: plain KDB-X (peach) and the framework, -g 0 by default, for 1/8/16/32 threads and secondaries,
+# cold and warm, 10 runs each. Results are appended to bench/results.csv; summarise with: x src/benchmarking/summary.q
 # usage (from anywhere): bash src/benchmarking/benchmarking.sh
 # a subset, e.g.: GCS="1" SECS="8" THREADS_LIST="1" CACHES="warm" TASKS="sumtil" RUNS=1 bash src/benchmarking/benchmarking.sh
 set -euo pipefail
@@ -11,9 +11,9 @@ if [[ -z "${HDB_DIR:-}" ]]; then echo "set HDB_DIR in config/benchmarking.env fi
 BENCH=src/benchmarking
 Q="$KDBX_HOME/bin/q"
 export QHOME="$KDBX_HOME"
-export OUT="$PWD/bench/results.csv" RUNS="${RUNS:-3}"
+export OUT="$PWD/bench/results.csv" RUNS="${RUNS:-10}"
 export TASKS="${TASKS:-vwap sumtil}" CACHES="${CACHES:-cold warm}"
-GCS="${GCS:-0 1}"; SECS="${SECS:-1 8 16}"; THREADS_LIST="${THREADS_LIST:-1 8 16}"
+GCS="${GCS:-0}"; SECS="${SECS:-1 8 16 32}"; THREADS_LIST="${THREADS_LIST:-1 8 16 32}"   # GCS="0 1" to measure -g 1 too
 
 mkdir -p bench logs/bench
 [[ -f "$OUT" ]] || echo "time,mode,task,gc,secondaries,threads,cache,run,wallsecs,jobsecs" > "$OUT"
