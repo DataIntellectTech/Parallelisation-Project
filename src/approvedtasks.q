@@ -31,3 +31,26 @@
   select vwap: size wavg price by date,sym from trades where date = d
  };
 .secondary.approvedtasks[`vwap]:.task.vwap;
+
+// ohlc for 1 minute time buckets
+//.task.ohlc:{[d]
+//  t:aj[`sym`time; select from trades where date = d; select from quotes where date = d];
+//  select open:first price, high:max price, low:min price, close:last price, avgspread:avg ask-bid by date, sym, minute:1 xbar time.minute from t
+// };
+//.secondary.approvedtasks[`ohlc]:.task.ohlc;
+
+// Claude said this would take longer than mine above
+// 1-minute bars from trades matched to quotes: ohlc, vwap, quoted and effective spread, and 1s/10s/60s markouts
+.task.ohlc:{[d]
+  q:select sym, time, bid, ask, mid:0.5*bid+ask from quotes where date = d;
+  t:aj[`sym`time; select from trades where date = d; q];                       // the quote in force at each trade
+  // the mid 1s, 10s and 60s after each trade: one more as-of join per horizon, at the trade's time plus the horizon
+  m:{[t;q;s] aj[`sym`time; select sym, time:time+s from t; select sym, time, mid from q]`mid}[t;q] each 0D00:00:01 0D00:00:10 0D00:01:00;
+  t:t,'flip `mid1s`mid10s`mid60s!m;
+  t:update side:signum price-mid from t;                                       // above the mid = buy, below = sell
+  select open:first price, high:max price, low:min price, close:last price, vwap:size wavg price,
+    avgspread:avg ask-bid, effspread:size wavg 2*abs price-mid,
+    markout1s:size wavg side*mid1s-price, markout10s:size wavg side*mid10s-price, markout60s:size wavg side*mid60s-price
+    by date, sym, minute:1 xbar time.minute from t
+ };
+.secondary.approvedtasks[`ohlc]:.task.ohlc;

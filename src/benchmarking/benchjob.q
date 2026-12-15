@@ -9,7 +9,10 @@ runs:"J"$getenv`RUNS;
 tasks:`$" " vs getenv`TASKS;
 caches:`$" " vs getenv`CACHES;
 cfg:`gc`secondaries`threads!"J"$getenv each `BENCH_GC`BENCH_SECS`BENCH_THREADS;
-args:`vwap`sumtil!({x where not null x} "D"$string key hsym `$hdb; 50#50000000);
+
+/ each task type's args: one task per item. vwap and ohlc take one HDB date per task
+days:{x where not null x} "D"$string key hsym `$hdb;
+args:`vwap`sumtil`ohlc!(days; 50#50000000; days);
 
 / wait for every secondary to register (up to a minute)
 waitfree:{[n] i:0; while[(n>(h(`.primary.status;::))[`seccounts;`free]) and 300>i+:1; system "sleep 0.2"]; i<300};

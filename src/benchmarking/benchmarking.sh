@@ -11,7 +11,7 @@ if [[ -z "${HDB_DIR:-}" ]]; then echo "set HDB_DIR in config/benchmarking.env fi
 BENCH=src/benchmarking
 Q="$KDBX_HOME/bin/q"
 export QHOME="$KDBX_HOME"
-export OUT="$PWD/bench/results.csv" RUNS="${RUNS:-10}"
+export OUT="${OUT:-$PWD/bench/results.csv}" RUNS="${RUNS:-10}"   # OUT=... to write to another file
 export TASKS="${TASKS:-vwap sumtil}" CACHES="${CACHES:-cold warm}"
 GCS="${GCS:-0}"; SECS="${SECS:-1 8 16 32}"; THREADS_LIST="${THREADS_LIST:-1 8 16 32}"   # GCS="0 1" to measure -g 1 too
 

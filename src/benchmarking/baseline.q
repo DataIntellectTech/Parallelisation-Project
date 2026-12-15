@@ -10,7 +10,7 @@ caches:`$" " vs getenv`CACHES;
 
 system "l src/approvedtasks.q";
 system "l ",getenv`HDB_DIR;
-args:`vwap`sumtil!(date; 50#50000000);
+args:`vwap`sumtil`ohlc!(date; 50#50000000; date);
 
 / one timed run: seconds
 run1:{[tt] t0:.z.p; (.task tt) peach args tt; 1e-9*`long$.z.p-t0};
