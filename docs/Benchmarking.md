@@ -4,7 +4,85 @@ Scripts that time the same work run two ways, plain KDB-X with `peach` and the f
 - **Speed** (`benchmarking.sh`): no memory cap; changes secondaries, threads, gc mode and page cache.
 - **Memory cap** (`capped.sh`): everything inside the same hard memory cap (a cgroup), recording whether each run finished or was killed.
 
-All the scripts are in `src/benchmarking/`. The latest results, and what they mean for setting up the framework, are in the README: [Benchmarks](../README.md#benchmarks) and [Tuning performance](../README.md#tuning-performance).
+`runall.sh` runs every test, one after the other. All the scripts are in `src/benchmarking/`. The latest results, and what they mean for setting up the framework, are in the README: [Benchmarks](../README.md#benchmarks) and [Tuning performance](../README.md#tuning-performance).
+
+## Quick start
+
+Run everything from the repo's top folder.
+
+### Everything at once
+
+```bash
+cd ~/internalWork/Parallelisation-Project
+
+# 1. check every step works: one run of one small setup each (about 15 to 20 minutes)
+QUICK=1 bash src/benchmarking/runall.sh
+
+# 2. check the machine is quiet: a load average well under the CPU count (64)
+uptime
+
+# 3. the full set, in the background: about 9 to 10 hours, so overnight
+nohup bash src/benchmarking/runall.sh > logs/bench/runall.out 2>&1 &
+tail -f logs/bench/runall.out                    # one line as each step starts and finishes; Ctrl-C stops watching only
+
+# 4. once it ends with "all done": every step's results and summary are in one folder
+ls bench/2026.*/
+cat bench/<that folder>/ohlc.summary.txt
+```
+
+### One task at a time
+
+| Task | Test | Command | Time |
+|---|---|---|---|
+| `vwap` | speed, cold and warm, `-g 0`, 10 runs | `OUT=$PWD/bench/vwap.csv TASKS="vwap" bash src/benchmarking/benchmarking.sh` | about 2.5 hours |
+| `sumtil` | speed, warm, `-g 0`, 10 runs | `OUT=$PWD/bench/sumtil.csv TASKS="sumtil" CACHES="warm" bash src/benchmarking/benchmarking.sh` | about 15 minutes |
+| `ohlc` | speed, warm, `-g 0` and `-g 1`, 3 runs | `OUT=$PWD/bench/ohlc.csv TASKS="ohlc" CACHES="warm" SECS="8 16 32" THREADS_LIST="8 16 32 64" GCS="0 1" RUNS=3 bash src/benchmarking/benchmarking.sh` | about 1 hour |
+| `ohlc` | speed, cold, `-g 0`, 3 runs | `OUT=$PWD/bench/ohlccold.csv TASKS="ohlc" CACHES="cold" SECS="8 16 32" THREADS_LIST="8 32 64" RUNS=3 bash src/benchmarking/benchmarking.sh` | about 1.5 hours |
+| `hold` | under the memory cap | `OUT=$PWD/bench/hold.csv TASKS="hold" bash src/benchmarking/capped.sh` | about 15 minutes |
+| `ohlc` | under the memory cap | `OUT=$PWD/bench/ohlccapped.csv TASKS="ohlc" bash src/benchmarking/capped.sh` | about 20 to 30 minutes |
+
+- **`sumtil` reads nothing from disk,** so its cold and warm times match. Warm is enough, unless you want the check that they do: drop `CACHES="warm"` to run both (about 30 minutes).
+- **`hold` only runs under the cap.** It does no real work, so it has no speed test.
+- **Add `GCS="0 1"`** to any speed command to time `-g 1` as well. It doubles the time.
+- **For a long one, use `nohup`,** so it carries on if your session drops:
+  ```bash
+  nohup env OUT=$PWD/bench/vwap.csv TASKS="vwap" bash src/benchmarking/benchmarking.sh > logs/bench/vwap.out 2>&1 &
+  ```
+
+Then summarise:
+```bash
+x src/benchmarking/summary.q bench/vwap.csv              # speed results
+x src/benchmarking/cappedsummary.q bench/hold.csv        # memory-cap results
+```
+
+Run one test at a time: every test starts its primaries on the same port (45100).
+
+## Everything at once: `runall.sh`
+
+`runall.sh` runs four steps, one after the other. Each writes its CSV, its progress log and its summary into one new folder, `bench/<UTC date and time>/`, so a run's results never mix with older files.
+
+| Step | What it runs | Settings | Time |
+|---|---|---|---|
+| `small` | speed: `vwap` and `sumtil` | `-g 0` and `-g 1`; `peach` 1/8/16/32; framework 1/8/16/32 × 1/8/16/32; cold and warm; 10 runs | about 5 to 6 hours |
+| `ohlc` | speed: `ohlc`, warm | `-g 0` and `-g 1`; `peach` 8/16/32/64; framework 8/16/32 × 8/16/32/64; 3 runs | about 1 hour |
+| `ohlccold` | speed: `ohlc`, cold | `-g 0`; `peach` 8/32/64; framework 8/16/32 × 8/32/64; 3 runs | about 1.5 hours |
+| `capped` | memory cap: `hold` and `ohlc` | `peach` `-g 0` and `-g 1` at 8/16/32/64; framework 32 × 8 with and without `memestimate`; 3 runs | about 1 hour |
+
+| Variable | Default | What it does |
+|---|---|---|
+| `STEPS` | `small ohlc ohlccold capped` | which steps to run, e.g. `STEPS="ohlc capped"` |
+| `QUICK` | `0` | `1`: one run of one small setup per step, to check everything works |
+| `DIR` | `bench/<UTC date and time>` | where the step files go |
+
+Each step's files, in that folder:
+
+| File | What it is |
+|---|---|
+| `<step>.csv` | the results |
+| `<step>.out` | the step's progress log |
+| `<step>.summary.txt` | the summary: `summarised` and `spread`, or `bysetup` and `runs` for `capped` |
+
+If a step fails, the rest still run, and the last line of the log names any that failed. The `small` step takes most of the time. To shorten it, change its `"RUNS=10"` in `runall.sh` to `"RUNS=5"` (about 3 hours).
 
 ## The speed test
 
@@ -28,19 +106,20 @@ The workloads, all in `src/approvedtasks.q`:
 | `sumtil` | `sum til 50000000`, 50 times | pure compute, about 400MB per task: shows the cost of each task and of the gc. It reads nothing from disk, so its cold and warm times should match, which makes it a control |
 | `ohlc` | one HDB day per task: as-of joins of trades to quotes, then 1-minute bars with spreads and markouts | heavy and realistic, about 12s and 1.8GB per task on one thread: shows how the framework does when the work, not the per-task cost, dominates |
 
-The full set, by default, is:
+With no settings changed, `benchmarking.sh` runs:
 - **plain KDB-X:** 4 thread counts = 4 configurations;
 - **the framework:** 4 secondary counts × 4 thread counts = 16 configurations.
 
-Each one runs the default tasks (`vwap` and `sumtil`), cold and warm, 10 timed runs each. That's 800 timed runs, about 2.5 to 3 hours: nearly all of it cold `vwap`, which reads the whole HDB from disk each time (about 25 to 60 seconds a run, against under 10 seconds warm). Run it overnight. The largest configuration, 32 secondaries × 32 threads, is 1,024 threads, far more than a shared machine's CPUs. `GCS="0 1"` adds the `-g 1` configurations and doubles the time.
+Each one runs `vwap` and `sumtil`, cold and warm, 10 timed runs each. That's 800 timed runs, about 2.5 to 3 hours: nearly all of it cold `vwap`, which reads the whole HDB from disk each time (about 25 to 60 seconds a run, against under 10 seconds warm). The largest configuration, 32 secondaries × 32 threads, is 1,024 threads, far more than a shared machine's CPUs. `GCS="0 1"` adds the `-g 1` configurations and doubles the time.
 
-`ohlc` isn't in the default set: at about 12s per task, one KDB-X run on 1 thread takes 10 minutes. Run it on its own with fewer setups (see [Running it](#running-it)).
+`ohlc` isn't in the default set: at about 12s per task, one KDB-X run on 1 thread takes 10 minutes. Run it with fewer setups, as in [Quick start](#one-task-at-a-time).
 
 ### The files
 
 | File | What it does |
 |---|---|
-| `src/benchmarking/benchmarking.sh` | Runs the whole matrix. Loads `config/default.env`, then `config/benchmarking.env`, then runs `baseline.q` once for each KDB-X configuration. For each framework configuration it starts a fresh primary with that many secondaries, threads and gc mode, runs `benchjob.q` against it, waits for the primary to exit, and deletes the task results. |
+| `src/benchmarking/runall.sh` | Runs every test, one after the other, into one folder. See [Everything at once](#everything-at-once-runallsh). |
+| `src/benchmarking/benchmarking.sh` | Runs the speed matrix. Loads `config/default.env`, then `config/benchmarking.env`, then runs `baseline.q` once for each KDB-X configuration. For each framework configuration it starts a fresh primary with that many secondaries, threads and gc mode, runs `benchjob.q` against it, waits for the primary to exit, and deletes the task results. |
 | `src/benchmarking/baseline.q` | Plain KDB-X, started with the `-s` and `-g` being tested. Loads `src/approvedtasks.q` and the HDB, then runs each task with `peach` over its args and appends one row per timed run to the CSV. |
 | `src/benchmarking/benchjob.q` | The framework client. Connects to the running primary, waits for every secondary to register, then submits each task as one job (`.primary.newjob`, which waits until the job is done) and appends one row per timed run. At the end it tells the primary to exit, which stops its secondaries. |
 | `src/benchmarking/dropcache.sh` | Empties the page cache before each cold run, so the HDB has to be read from disk again. With passwordless sudo it drops the whole page cache. Otherwise it asks the kernel to drop each HDB file's pages (`posix_fadvise`), which needs no root. `baseline.q` and `benchjob.q` run it with `bash`. |
@@ -79,14 +158,14 @@ The KDB-X runs follow the same pattern without a primary: one q process, started
 
 ### Running it
 
-From the repo's top folder. A quick check first, of one small configuration (about a minute):
+A quick check first, of one small configuration (about a minute):
 ```bash
 OUT=$PWD/bench/check.csv SECS="8" THREADS_LIST="1" CACHES="warm" TASKS="sumtil" RUNS=1 bash src/benchmarking/benchmarking.sh
 x src/benchmarking/summary.q bench/check.csv
 rm bench/check.csv
 ```
 
-Then the full matrix, in the background (about 2.5 to 3 hours). Check homer is quiet first with `uptime`: a load average well under the CPU count (64) means little else is running.
+Then the default matrix (`vwap` and `sumtil`), in the background, about 2.5 to 3 hours:
 ```bash
 uptime
 nohup bash src/benchmarking/benchmarking.sh > logs/bench/run.out 2>&1 &
@@ -111,14 +190,6 @@ Any part of the matrix can be narrowed with these variables:
 | `CACHES` | `cold warm` | `CACHES="warm"` |
 | `TASKS` | `vwap sumtil` | `TASKS="ohlc"` |
 | `RUNS` | `10` | `RUNS=5` |
-
-The `ohlc` runs in the README were:
-```bash
-# warm, both gc modes (about an hour)
-nohup env OUT=$PWD/bench/ohlc.csv TASKS="ohlc" CACHES="warm" SECS="8 16 32" THREADS_LIST="8 16 32 64" GCS="0 1" RUNS=3 bash src/benchmarking/benchmarking.sh > logs/bench/ohlc.out 2>&1 &
-# cold, -g 0 (about 1.5 hours; empties the page cache before every run, which slows everyone else on the machine too)
-nohup env OUT=$PWD/bench/ohlccold.csv TASKS="ohlc" CACHES="cold" GCS="0" SECS="8 16 32" THREADS_LIST="8 32 64" RUNS=3 bash src/benchmarking/benchmarking.sh > logs/bench/ohlccold.out 2>&1 &
-```
 
 Cold runs take most of the time, so to shorten a full run, give them fewer runs. The two halves run one after the other and append to the same CSV:
 ```bash
@@ -178,7 +249,7 @@ Whether each setup finishes under a hard memory cap, and how fast. Every setup r
 
 | Setup | Settings |
 |---|---|
-| plain KDB-X | `peach`, `-g 0` and `-g 1`, at 16, 32 and 64 threads by default |
+| plain KDB-X | `peach`, `-g 0` and `-g 1`, at 8, 16, 32 and 64 threads by default |
 | the framework, with an estimate | 32 secondaries × 8 threads, `-g 0`, `GLOBAL_MEM_LIMIT` 26GB; each job passes `memestimate` |
 | the framework, without one | the same, but the primary has to learn each task's size from its first job |
 
@@ -191,7 +262,7 @@ Two workloads:
 
 The KDB-X runs use their own `hold`, defined in `cappedbase.q`, which waits in q: a `peach` thread can't call `system "sleep"` (`'sys`). The framework's secondaries run tasks on their main thread, so they use the one in `approvedtasks.q`.
 
-The full default set is 36 KDB-X runs (most killed within seconds) and 12 framework runs: about 45 to 75 minutes.
+The full default set is 48 KDB-X runs (most killed within seconds) and 12 framework runs: about an hour.
 
 ### The files
 
@@ -212,7 +283,7 @@ The full default set is 36 KDB-X runs (most killed within seconds) and 12 framew
 | `CAP` | `34359738368` (32GB) | the cgroup's `MemoryMax`, for every setup |
 | `FWCAP` | `27917287424` (26GB) | the framework's `GLOBAL_MEM_LIMIT`, below the cap so it pauses before the kernel kills |
 | `GCS` | `0 1` | KDB-X's gc modes |
-| `THREADS_LIST` | `16 32 64` | KDB-X's thread counts; `""` skips KDB-X |
+| `THREADS_LIST` | `8 16 32 64` | KDB-X's thread counts; `""` skips KDB-X |
 | `FWGC`, `SECS`, `FWTHREADS` | `0`, `32`, `8` | the framework's gc, secondaries and threads |
 | `ESTIMATES` | `1 0` | `1`: jobs pass `memestimate`; `0`: they don't; `""` skips the framework |
 | `HOLD_N`, `HOLD_MB`, `HOLD_SECS` | `32`, `2048`, `5` | the `hold` job |
@@ -241,10 +312,14 @@ tail -f logs/bench/capped.out
 x src/benchmarking/cappedsummary.q                            # once it ends with "done: results in ..."
 ```
 
-To add setups to an existing file, run with only those, e.g. KDB-X at 8 threads only (it appends to `bench/capped.csv`):
+Only part of it:
 ```bash
-TASKS="hold ohlc" THREADS_LIST="8" ESTIMATES="" RUNS=3 bash src/benchmarking/capped.sh
+TASKS="hold" bash src/benchmarking/capped.sh                            # one task
+ESTIMATES="" bash src/benchmarking/capped.sh                            # KDB-X only
+THREADS_LIST="" bash src/benchmarking/capped.sh                         # the framework only
+THREADS_LIST="" SECS="16" ESTIMATES="1" bash src/benchmarking/capped.sh # another framework setup: 16 x 8, with an estimate
 ```
+Without `OUT`, each of these appends to `bench/capped.csv`, so the summary shows them alongside earlier runs.
 
 ### Output
 
@@ -264,7 +339,7 @@ TASKS="hold ohlc" THREADS_LIST="8" ESTIMATES="" RUNS=3 bash src/benchmarking/cap
 ### Reading the results
 
 - **`killed` for `kdbx`** means the whole process was killed: every thread's work was lost.
-- **The framework with an estimate** should show `oomkills` 0 and `maxrunning` about `FWCAP ÷ the estimate`: dispatch only sends what fits. `pauses` stays 0 when the estimate holds it back before real memory reaches `FWCAP`.
+- **The framework with an estimate** should show `oomkills` 0 and `maxrunning` about `framework cap ÷ the estimate`: dispatch only sends what fits. `pauses` stays 0 when the estimate holds it back before real memory reaches `framework cap`.
 - **Without an estimate,** run 1 of each task type sends a task to every secondary. If that goes over the cap, you'll see `oomkills` and `retries`, and a slower run 1: the killed tasks are retried one at a time. Later runs use what the primary learned and match the runs with an estimate.
 - **`maxrunning` reads low for jobs with retries:** a retried task's start time is replaced by its retry's, so its first attempt drops out of the count.
 - **Page cache counts towards the cgroup.** The test runs warm, so the HDB is already cached by earlier runs outside the cgroup, and the cap measures the tasks' own memory.
@@ -274,8 +349,9 @@ TASKS="hold ohlc" THREADS_LIST="8" ESTIMATES="" RUNS=3 bash src/benchmarking/cap
 | Message | Cause |
 |---|---|
 | `set HDB_DIR in config/benchmarking.env first` | `HDB_DIR` is empty: `default.env` sets it empty, so it has to be set in `benchmarking.env` |
-| `primary didn't start` | see `logs/bench/primary.log`. Usually port 45100 is still in use from an earlier run: `ss -ltnp \| grep 45100` |
+| `primary didn't start` | see `logs/bench/primary.log`. Usually port 45100 is still in use from an earlier run, or two tests are running at once: `ss -ltnp \| grep 45100` |
 | `not every secondary registered` | a secondary failed to start: see `logs/bench/sec*.log` |
+| `FAILED: see bench/<folder>/<step>.out` from `runall.sh` | that step stopped part-way; the rest still ran. Its `.out` says why |
 | `'.task` in a KDB-X run | `src/approvedtasks.q` names its tasks differently: change `run1` in `baseline.q` to use those names |
 | `'length` in `baseline.q` or `benchjob.q` | the `args` dictionary has a different number of keys and values: every task type needs its args |
 | `Segmentation fault` in `summary.q`'s session | showing all of `rawresults` at once (hundreds of rows, wide console). Look at part of it instead, e.g. `20#rawresults` |

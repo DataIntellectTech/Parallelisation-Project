@@ -17,8 +17,8 @@ export OUT="${OUT:-$PWD/bench/capped.csv}" RUNS="${RUNS:-3}" TASKS="${TASKS:-hol
 CAP="${CAP:-34359738368}"                                  # the kernel's cap for every setup: 32GB
 FWCAP="${FWCAP:-27917287424}"                              # the framework's own limit (GLOBAL_MEM_LIMIT): 26GB, under the kernel's
 # "-" not ":-" for these three: unset gets the default, but set to "" means none, so a run can skip KDB-X or the framework
-GCS="${GCS-0 1}"; THREADS_LIST="${THREADS_LIST-16 32 64}"           # plain KDB-X; THREADS_LIST="" skips it
-FWGC="${FWGC:-0}"; SECS="${SECS:-32}"; FWTHREADS="${FWTHREADS:-8}"   # the framework
+GCS="${GCS-0 1}"; THREADS_LIST="${THREADS_LIST-8 16 32 64}"           # plain KDB-X; THREADS_LIST="" skips it
+FWGC="${FWGC:-0}"; SECS="${SECS:-32}"; FWTHREADS="${FWTHREADS:-8}"    # the framework
 ESTIMATES="${ESTIMATES-1 0}"                               # 1: jobs pass memestimate; 0: the primary learns from the first wave; "" skips the framework
 export HOLD_N="${HOLD_N:-32}" HOLD_MB="${HOLD_MB:-2048}" HOLD_SECS="${HOLD_SECS:-5}"
 export HOLD_EST="${HOLD_EST:-2300000000}" OHLC_EST="${OHLC_EST:-2000000000}"   # bytes per task: measured with \ts, plus a margin
