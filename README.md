@@ -108,7 +108,7 @@ For several inputs per task, pass a table: each row becomes one task's args, as 
 | `priority` | int | 0 | higher goes first; ties go oldest first |
 | `timeout` | time | `TASK_TIMEOUT_MS` | a task running longer than this has its secondary killed |
 | `retriesmax` | int | `TASK_RETRIES_MAX` | how many retries, for the reasons in `RETRY_REASONS` |
-| `memestimate` | long | learnt | the memory each task is expected to use, in bytes; learnt from earlier tasks of the type if not given |
+| `memestimate` | long | learnt | the memory each task is expected to use, in bytes; learnt from earlier tasks of the type if not given. Worth giving for a task type's first job near the cap: see [Tuning](#7-give-a-new-task-type-a-memory-estimate) |
 
 For example:
 ```q
@@ -233,9 +233,11 @@ A closed secondary keeps its last memory reading in the table but is not counted
   secondary. The secondary is restarted, up to `RESPAWN_MAX` times.
 - **A task that runs too long:** it fails as `timeout` and isn't retried. Its secondary is
   killed, since a busy q process can't be interrupted, and then restarted.
-- **A secondary the kernel kills for memory** (over `CGROUP_MEM_LIMIT`): its task fails as `oom`
-  and isn't retried, since the same args would need the same memory again. Its `memafter` records
-  the kernel's cap. The secondary is restarted, up to `RESPAWN_MAX` times.
+- **A secondary the kernel kills for memory** (over `CGROUP_MEM_LIMIT`): its task fails as `oom`,
+  and its `memafter` records the kernel's cap. The secondary is restarted, up to `RESPAWN_MAX` times.
+  - If the task was sharing the machine with others when it was killed, and `oom` is in `RETRY_REASONS`,
+    it's retried on its own: its estimate is set to the kernel's cap, so nothing else runs beside it.
+  - If it was already running on its own, it isn't retried, since the same args would need the same memory again.
 - **The primary stops** while jobs are running: on restart, those jobs and their unfinished tasks are
   marked `failed` (reason `restart`). See [Restarts](#restarts).
 
@@ -286,20 +288,25 @@ The integration tests run with `LOCKDOWN=0` (in `config/integration.env`), excep
 
 ## Benchmarks
 
-The same work run as plain KDB-X with `peach`, and through the framework, on homer (64 logical CPUs: 32 physical cores on 2 sockets), with no framework memory cap. Every setup was run with q's default gc (`-g 0`) and again with `-g 1`.
+The same work run as plain KDB-X with `peach`, and through the framework, on homer (64 logical CPUs: 32 physical cores on 2 sockets). Except in [Under a hard memory cap](#under-a-hard-memory-cap), there was no memory cap of either kind.
 - **Warm:** the HDB is already in the page cache.
 - **Cold:** the page cache is emptied before each run, so the HDB is read from disk.
 
-Each result is **median / mean** in seconds, from 10 runs. The median is the middle run, so a slow run caused by other work on the machine barely moves it; the mean includes every run. Where the two are close, the figure is steady. Where the mean is well above the median, some runs were much slower.
+Each result is **median / mean** in seconds. The median is the middle run, so a slow run caused by other work on the machine barely moves it; the mean includes every run. Where the two are close, the figure is steady. Where the mean is well above the median, some runs were much slower.
 
-- **`vwap`:** the VWAP by `date,sym` for each of the HDB's 50 days, one day per task. It reads from disk.
-- **`sumtil`:** `sum til 50000000`, 50 times. Pure compute, about 400MB per task, so cold and warm should be the same: a check that emptying the cache only affects disk reads.
+| Task | What it does | Per task, 1 thread | Runs |
+|---|---|---|---|
+| `vwap` | the VWAP by `date,sym` for each of the HDB's 50 days, one day per task. Light, and reads from disk | about 0.06s | 10, cold and warm, `-g 0` and `-g 1` |
+| `sumtil` | `sum til 50000000`, 50 times. Pure compute, about 400MB per task, so cold and warm should be the same: a check that emptying the cache only affects disk reads | about 0.08s | 10, cold and warm, `-g 0` and `-g 1` |
+| `ohlc` | a heavy, realistic task, one HDB day per task: as-of joins of the day's trades to quotes, then 1-minute bars with spreads and markouts. About 1.8GB per task | about 12s | 3 warm (`-g 0` and `-g 1`), 3 cold (`-g 0`) |
+| `hold` | holds 2GB for 5s, 32 times. No real work: a clean test of the memory cap only | 5s | 3 (KDB-X), 6 (framework), under the cap only |
 
 **In short**
-- **The best framework setups beat the best `peach` on `vwap`:** about 20 to 25% faster warm (0.39s to 0.41s against 0.51s), and about 1.4 times faster cold (24.93s against 35.91s).
-- **`peach` is about twice as fast on `sumtil`** (0.41s against 0.80s), because each framework task gives its memory back to the OS after it finishes.
+- **On small tasks, the best framework setups beat the best `peach` on `vwap`:** about 20 to 25% faster warm (0.39s to 0.41s against 0.51s), and about 1.4 times faster cold (24.93s against 35.91s). **`peach` is about twice as fast on `sumtil`** (0.41s against 0.80s), because each framework task gives its memory back to the OS after it finishes.
+- **On the heavy `ohlc` task, with q's default gc, they're close:** the framework is about 10% faster warm (14.95s against 16.63s) and about 1.16 times faster cold (75.44s against 87.36s). **With `-g 1`, the framework is 2.2 times faster** (17.01s against 36.97s).
+- **Under a hard 32GB memory cap, `peach` is killed and the framework isn't.** With the default gc, `peach` was killed at 16 threads or more on both tasks. The fastest `peach` that finished `ohlc` took 36.46s (`-g 1`, 32 threads). The framework (32 secondaries × 8 threads, `-g 0`, its own limit `GLOBAL_MEM_LIMIT` at 26GB, and a `memestimate` on each job) took 15.60s: 2.3 times faster, within 4% of its uncapped time, with no kills.
 - **Threads per secondary matter most:** 8 is best for warm work, and more threads in fewer secondaries is best for cold, disk-heavy work.
-- **gc mode makes no real difference to the framework.** It makes `peach` 3 to 6 times slower on `sumtil`.
+- **gc mode matters little to the framework** (within 5% on `vwap` and `sumtil`, 14 to 20% on `ohlc`). It makes `peach` much slower, the more threads the worse: 3 to 6 times on `sumtil`, up to 2.2 times on `ohlc`.
 
 **The main comparisons** (`-g 0`; median / mean, seconds):
 
@@ -386,7 +393,7 @@ Each result is **median / mean** in seconds, from 10 runs. The median is the mid
 - **Warm `vwap`: the framework is about 20 to 25% faster than the best `peach`** (0.39s to 0.41s at 16 or 32 × 8, against 0.51s at `-s 16`). `peach` gets slower again at `-s 32` (0.63s).
 - **Cold `vwap`: the framework is the fastest,** about 1.4 times faster than the best `peach` (24.93s at 8 × 32, against 35.91s at `-s 32`). Reading the HDB from disk takes most of the time cold. Here the best setup is fewer secondaries with more threads: many secondaries reading at once slow each other down, and 32 × 32 takes 32.13s.
 - **`sumtil`: `peach` is about twice as fast** (0.41s against 0.80s). This is the cost of the gc. Each framework task gives its 400MB back to the OS with `.Q.gc[]`, so the next one has to get it again, while `peach` threads keep their memory.
-- **gc mode (`-g`) makes no real difference to the framework.** Warm times with `-g 1` were within about 5% of `-g 0`, either way, at every setup, because each secondary already runs `.Q.gc[]` after every task. Cold times were 6 to 17% slower with `-g 1`, but those runs took place on a busy working morning, with much wider ranges (up to 25s), while KDB-X's cold times, run shortly before, barely changed. So that's more likely the machine than gc.
+- **gc mode (`-g`) makes no real difference to the framework on these tasks.** Warm times with `-g 1` were within about 5% of `-g 0`, either way, at every setup, because each secondary already runs `.Q.gc[]` after every task. Cold times were 6 to 17% slower with `-g 1`, but those runs took place on a busy working morning, with much wider ranges (up to 25s), while KDB-X's cold times, run shortly before, barely changed. So that's more likely the machine than gc.
 - **In KDB-X, `-g 1` makes `sumtil` 3 to 6 times slower,** the more threads the worse (0.41s to 2.54s at `-s 32`), as each thread gives memory back and asks for it again. It doesn't change `vwap`. At `-g 1`, the framework is about 3 times faster than `peach` on `sumtil` (0.80s against 2.54s).
 - **`sumtil`'s cold and warm times match,** so emptying the cache only changed what reads from disk.
 - **Warm figures are steady:** the median and mean are within 0.01s for almost every setup. Cold figures vary more, as a disk read's time depends on whatever else is using the disk.
@@ -398,10 +405,93 @@ Each result is **median / mean** in seconds, from 10 runs. The median is the mid
   - each task's memory is measured and freed;
   - results are on disk, and still there after the primary stops.
 
-  With `peach`, one memory kill or one error loses every thread's work.
+  With `peach`, one memory kill or one error loses every thread's work. See [Under a hard memory cap](#under-a-hard-memory-cap).
 
+### Heavier workload: `ohlc`
 
-To rerun these benchmarks, see [Benchmarking](docs/Benchmarking.md).
+Each task takes one HDB day and:
+- joins its trades to the quote in force at each trade (`aj`);
+- takes the mid 1s, 10s and 60s after each trade (three more as-of joins);
+- builds 1-minute bars: open/high/low/close, VWAP, quoted and effective spread, and 1s/10s/60s markouts.
+
+50 tasks, one per day, about 11.8s and 1.8GB per task on one thread: about 20 times the work of a `vwap` task. 1-thread setups weren't run: at about 10 minutes a run, and never the best setting, they weren't worth the time.
+
+**Warm** (3 runs; median / mean, seconds)
+
+KDB-X `peach`:
+
+| `-s` | `-g 0` | `-g 1` |
+|---|---|---|
+| 8 | 48.00 / 51.32 | 65.87 / 66.28 |
+| 16 | 24.96 / 25.61 | 42.66 / 42.64 |
+| 32 | 21.50 / 21.21 | 36.97 / 36.99 |
+| 64 | 16.63 / 16.79 | 37.02 / 38.60 |
+
+Framework, `-g 0` (rows: secondaries, columns: `-s` per secondary):
+
+| secondaries | 8 | 16 | 32 | 64 |
+|---|---|---|---|---|
+| 8 | 17.56 / 17.51 | 17.60 / 17.63 | 18.68 / 18.69 | 20.51 / 20.63 |
+| 16 | 15.56 / 15.54 | 16.09 / 16.02 | 17.45 / 17.45 | 19.74 / 19.72 |
+| 32 | **14.95 / 15.95** | 15.59 / 15.82 | 18.29 / 18.19 | 22.60 / 22.70 |
+
+Framework, `-g 1`:
+
+| secondaries | 8 | 16 | 32 | 64 |
+|---|---|---|---|---|
+| 8 | 21.10 / 21.14 | 20.50 / 20.41 | 21.75 / 21.71 | 23.28 / 23.46 |
+| 16 | 18.10 / 18.16 | 18.68 / 18.70 | 19.87 / 19.87 | 21.36 / 21.38 |
+| 32 | **17.01 / 17.07** | 17.88 / 18.00 | 19.65 / 19.52 | 25.37 / 25.20 |
+
+**Cold** (`-g 0`, 3 runs; median / mean, seconds):
+
+| | 8 threads | 32 | 64 |
+|---|---|---|---|
+| KDB-X `peach` | 116.11 / 117.38 | 97.85 / 97.43 | 87.36 / 87.50 |
+| Framework, 8 secondaries | 84.72 / 84.28 | **75.44 / 77.64** | 86.92 / 88.05 |
+| Framework, 16 secondaries | 79.44 / 81.55 | 85.66 / 85.55 | 86.34 / 87.92 |
+| Framework, 32 secondaries | 93.69 / 94.43 | 93.50 / 93.90 | 98.90 / 98.56 |
+
+- **Warm, `-g 0`: close.** The framework's best is about 10% faster (32 × 8 14.95s against `-s 64` 16.63s). With the same 64 threads, `peach` is slightly ahead (`-s 64` 16.63s against 8 × 8 17.56s). `peach` kept improving up to 64 threads on this task, where on `vwap` it stopped at 16.
+- **Warm, `-g 1`: the framework is 2.2 times faster** (32 × 8 17.01s against `-s 32` 36.97s). For `peach`, the cost of `-g 1` grows with threads (+37% at 8, +123% at 64): every thread shares one process, so they queue on each other to give memory back to the OS and fault it in again. Each secondary is its own process, so the framework's cost stays at +14 to 20%.
+- **Cold: the framework is about 1.16 times faster** (8 × 32 75.44s against `-s 64` 87.36s). That's a smaller lead than on cold `vwap` (1.4 times), because `ohlc` spends more of its time computing. As with `vwap`, fewer secondaries with more threads is best cold: 32 secondaries reading at once is slower than `peach`. Reading from disk takes most of a cold run: 75 to 120s, against 15 to 17s warm.
+- **8 threads per secondary** is the best setting warm, as on the small tasks; more threads per secondary is always slower.
+
+### Under a hard memory cap
+
+Every setup ran inside the same cgroup: `MemoryMax` 32GB and no swap, so the kernel kills a process rather than let it go over. The framework ran 32 secondaries × 8 threads, `-g 0`, with `GLOBAL_MEM_LIMIT` at 26GB, both with and without each job passing `memestimate`. Warm; 3 runs for each KDB-X setup and 6 for each framework setup; median seconds.
+
+- **`hold`:** 32 tasks, each holding 2GB for 5s: a clean memory test. `peach -s 32` asks for about 64GB at once. (KDB-X's version waits in q rather than with `system "sleep"`, which a `peach` thread can't call.)
+- **`ohlc`:** the task above, about 1.8GB per task, 50 tasks. Uncapped, the framework's best was 14.95s.
+
+**`hold`**
+
+| | `-g 0` | `-g 1` |
+|---|---|---|
+| KDB-X, `-s 8` | 27.43s | 30.32s |
+| KDB-X, `-s 16` | killed | killed |
+| KDB-X, `-s 32` | killed | killed |
+| KDB-X, `-s 64` | killed | killed |
+| Framework, with `memestimate` | **17.16s** (12 tasks at a time, no kills) | |
+| Framework, without `memestimate` | 17.18s; but each first job 116 to 120s (19 to 20 kills, all retried) | |
+
+**`ohlc`**
+
+| | `-g 0` | `-g 1` |
+|---|---|---|
+| KDB-X, `-s 8` | 49.25s | 66.87s |
+| KDB-X, `-s 16` | killed | 42.73s |
+| KDB-X, `-s 32` | killed | 36.46s |
+| KDB-X, `-s 64` | killed | killed |
+| Framework, with `memestimate` | **15.60s** (13 tasks at a time, no kills) | |
+| Framework, without `memestimate` | 16.32s; but each first job 24 to 28s (4 to 6 kills, all retried) | |
+
+- **`peach` runs every thread's task at once,** so its memory grows with its threads. With q's default gc it was killed at 16 threads or more on both tasks, losing every task's work. `-g 1` gives freed memory back straight away, which let `ohlc` survive at 16 and 32 threads, but at 36 to 43s.
+- **The framework never went over.** With `memestimate`, dispatch only sent what fitted under 26GB: 12 `hold` tasks or 13 `ohlc` tasks at a time, with no kills in 12 runs. The cap cost it about 4% on `ohlc` (15.60s capped, against 14.95s uncapped).
+- **Under the cap, the framework was 2.3 times faster than the fastest `peach` that finished `ohlc`** (15.60s against 36.46s at `-g 1 -s 32`), 3.2 times faster than the fastest with the default gc (49.25s at `-s 8`), and 1.6 times faster on `hold` (17.16s against 27.43s at `-s 8`).
+- **Without `memestimate`,** a task type's first job has nothing to go on, so every secondary gets a task at once. That went over the cap: the kernel killed some secondaries, and their tasks were retried one at a time, so the first job was slower (`hold` 116 to 120s, `ohlc` 24 to 28s). From then on the primary knew the task's size, and every later job was as fast as with the estimate. The framework recovered where `peach` couldn't finish at all, but passing `memestimate` avoids the slow first job.
+
+To rerun these benchmarks, including the memory-cap test, see [Benchmarking](docs/Benchmarking.md).
 
 ## Tuning performance
 
@@ -411,10 +501,11 @@ What the benchmark results say about setting up the framework, roughly in order 
 
 This is the biggest single gain. q runs large operations such as `sum`, `til` and grouped aggregations over its own threads, so a secondary with `-s 8` finishes each task much sooner than one with `-s 1`. More than 8 makes warm work slower:
 
-| 8 secondaries | 1 thread each | 8 | 16 | 32 |
-|---|---|---|---|---|
-| `vwap`, warm | 1.22s | **0.48s** | 0.48s | 0.54s |
-| `sumtil` | 2.42s | **0.95s** | 0.98s | 1.06s |
+| 8 secondaries | 1 thread each | 8 | 16 | 32 | 64 |
+|---|---|---|---|---|---|
+| `vwap`, warm | 1.22s | **0.48s** | 0.48s | 0.54s | |
+| `sumtil` | 2.42s | **0.95s** | 0.98s | 1.06s | |
+| `ohlc`, warm | | **17.56s** | 17.60s | 18.68s | 20.51s |
 
 Each thread can use some memory of its own. After changing `THREADS`, compare a few tasks' `memafter` in `tasks` against before, as it affects the memory estimates.
 
@@ -426,14 +517,15 @@ More secondaries help up to about 16:
 |---|---|---|---|
 | `vwap`, warm | 0.48s | **0.41s** | 0.39s |
 | `sumtil` | 0.95s | **0.80s** | 0.80s |
+| `ohlc`, warm | 17.56s | 15.56s | 14.95s |
 
 But they only help if their tasks can all run at once:
 - **Memory first:** dispatch holds tasks back once memory would go over `GLOBAL_MEM_LIMIT`, so secondaries beyond what fits under the cap sit idle. A rough guide:
 
   `NUM_SECONDARYS ≈ GLOBAL_MEM_LIMIT ÷ a typical task's peak memory`
 
-  You can read a task type's peak from `memafter` in `tasks`. With the 4GB cap and `sumtil` at about 400MB a task, that's about 8. At 30GB it's 16 or more.
-- **Then CPU:** 16 × 8 is 128 threads on homer's 64 logical CPUs. It was fast here, but on a shared machine going well past the CPU count slows everyone else down too. 32 × 8 gains almost nothing over 16 × 8 for twice the processes.
+  You can read a task type's peak from `memafter` in `tasks`. With the 4GB cap and `sumtil` at about 400MB a task, that's about 8. At 30GB it's 16 or more. Under the 32GB cap test, 32 secondaries ran `ohlc` 13 at a time, and were still only 4% slower than uncapped, so extra secondaries waiting is cheap.
+- **Then CPU:** 16 × 8 is 128 threads on homer's 64 logical CPUs. It was fast here, but on a shared machine going well past the CPU count slows everyone else down too. 32 × 8 gains little over 16 × 8 for twice the processes.
 - **The task count matters too.** A job's tasks go out in rounds of one per secondary, so 50 tasks take 7 rounds on 8 secondaries, 4 on 16 and 2 on 32. A job splits most evenly when its task count is a multiple of the secondaries.
 - **Never use 1 secondary:** it's slower than plain KDB-X on one thread, even with 32 threads.
 
@@ -441,7 +533,7 @@ If dispatch pauses often (`.primary.pausecount` rising, `.primary.pausedtotal` l
 
 ### 3. Leave gc at q's default (`GC_MODE` empty)
 
-Each secondary already runs `.Q.gc[]` after every task, so `-g 1` only changes when memory is given back *during* a task. Measured at every setup, it made no real difference to speed: warm times were within about 5% either way (16 × 8: 0.41s with both; `sumtil` 0.80s against 0.84s).
+Each secondary already runs `.Q.gc[]` after every task, so `-g 1` only changes when memory is given back *during* a task. On `vwap` and `sumtil` it made no real difference: warm times were within about 5% either way (16 × 8: 0.41s with both; `sumtil` 0.80s against 0.84s). On the heavier `ohlc`, which builds and drops large intermediate tables, `-g 1` was 14 to 20% slower (32 × 8: 14.95s against 17.01s).
 
 What hasn't been measured is whether `-g 1` lowers a task's peak memory (`memafter`). For tasks that build and drop large intermediate tables, it could, and under a memory cap that would let more tasks run at once. If you're running close to the cap, compare `memafter` for a task type with `GC_MODE=0` and `GC_MODE=1`.
 
@@ -449,16 +541,17 @@ What hasn't been measured is whether `-g 1` lowers a task's peak memory (`memaft
 
 When the HDB isn't in the page cache, most of the time is spent reading it. Many secondaries reading at once slow each other down, while more threads in each one help:
 
-| Cold `vwap` | |
-|---|---|
-| 8 × 32 | **24.93s** |
-| 8 × 16 | 26.91s |
-| 16 × 16 | 28.23s |
-| 8 × 8 | 29.08s |
-| 32 × 32 | 32.13s |
-| Best `peach` (`-s 32`) | 35.91s |
+| Cold | `vwap` | `ohlc` |
+|---|---|---|
+| 8 × 8 | 29.08s | 84.72s |
+| 8 × 16 | 26.91s | |
+| 8 × 32 | **24.93s** | **75.44s** |
+| 16 × 8 | 29.37s | 79.44s |
+| 32 × 8 | 29.76s | 93.69s |
+| 32 × 32 | 32.13s | 93.50s |
+| Best `peach` | 35.91s (`-s 32`) | 87.36s (`-s 64`) |
 
-If most jobs read data that isn't already cached, use 8 secondaries with `THREADS=16` or 32. The second run over the same data is much faster anyway, once it's cached (under 0.5s warm, against about 25s cold).
+If most jobs read data that isn't already cached, use 8 secondaries with `THREADS=16` or 32. The second run over the same data is much faster anyway, once it's cached (`vwap` under 0.5s warm against about 25s cold; `ohlc` about 15s against 75s).
 
 ### 5. Make tasks big enough to be worth sending
 
@@ -472,6 +565,16 @@ Tasks that take a second or less spend a large share of their time on this. Wher
 
 `MIN_HEADROOM` (memory kept spare) and `ESTIMATE_MARGIN` (extra added to each task's estimate) both make dispatch hold tasks back sooner. They're safety margins against the kernel's cap. Raise them only if tasks are being killed for memory (`reason` of `oom` in `tasks`), because higher values leave secondaries idle.
 
+### 7. Give a new task type a memory estimate
+
+The primary learns each task type's memory from the tasks that have finished. For a task type's first job there's nothing to learn from, so dispatch sends a task to every free secondary at once. If those tasks together need more than the kernel's cap, the kernel kills secondaries, and their tasks are retried one at a time.
+
+Under the 32GB cap, a first `hold` job without an estimate took 116 to 120s (19 to 20 tasks killed and retried); with `memestimate` it took 17s, and every job after the first took 17s either way. So when running near the cap, pass `memestimate` for a task type's first job: its peak memory from a test run (`\ts` on one task, or `memafter` from a run without a cap), plus about 10%.
+
+```q
+h(`.primary.newjob; `ohlc; dates; ([memestimate:2000000000]))
+```
+
 ### Settings for homer
 
 | Workload | `NUM_SECONDARYS` | `THREADS` | `GC_MODE` |
@@ -479,6 +582,7 @@ Tasks that take a second or less spend a large share of their time on this. Wher
 | General, under the 4GB cap (the default) | 8 | 8 | empty |
 | General, with enough memory (e.g. a 30GB cap) | 16 | 8 | empty |
 | Mostly reading data not already cached | 8 | 16 or 32 | empty |
+| Large tasks under a hard cap (e.g. `CGROUP_MEM_LIMIT` 32GB, `GLOBAL_MEM_LIMIT` 26GB) | 32 | 8 | empty; pass `memestimate` for new task types |
 
 ### Checking a change
 
@@ -489,11 +593,11 @@ To compare settings on your own tasks:
 
 ## AI usage
 
-This project was built with the help of Claude
+This project was built with the help of Claude.
 
 
 **What it did:**
-- **Code:** Code was written mostly by me checking functions against Claude with the exception of when we needed to get meory stats from the kernal and start with cgroups. Anything in the code that I used Claude for is marked with a `// Claude`.
-- **Tests:** most of the specs were AI-written, I made some corrections and fixes. Claude helped install qspec. I started off reviewing teh unit and integreation tests but along the way it seemed it was only style issues so just ran them and reported errors back to Claude for it to fix
-- **Docs:** first drafts of these docs
-- **Benchmarking:** used for benchmarking scripts and analysis
+- **Code:** Code was written mostly by me, checking functions against Claude, with the exception of when we needed to get memory stats from the kernel and start with cgroups. Anything in the code that I used Claude for is marked with a `// Claude`.
+- **Tests:** most of the specs were AI-written; I made some corrections and fixes. Claude helped install qspec. I started off reviewing the unit and integration tests, but along the way it seemed it was only style issues, so I just ran them and reported errors back to Claude for it to fix.
+- **Docs:** first drafts of these docs.
+- **Benchmarking:** used for benchmarking scripts and analysis.
